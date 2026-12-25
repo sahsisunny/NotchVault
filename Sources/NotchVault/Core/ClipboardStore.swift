@@ -42,6 +42,7 @@ public final class ClipboardStore: ObservableObject {
     public let storage = ClipboardStorage()
     private let pasteboard = NSPasteboard.general
     private var lastChangeCount: Int
+    private var lastActiveClipboardItem: (id: UUID, changeCount: Int)?
     private var monitorTimer: Timer?
     private var ignoringNextChange = false
     private var imageCache: [String: NSImage] = [:]
@@ -374,6 +375,7 @@ public final class ClipboardStore: ObservableObject {
             let paths = urls.map(\.path)
             let content = paths.joined(separator: "\n")
             if let first = items.first, first.kind == .fileReference, first.filePaths == paths {
+                lastActiveClipboardItem = (first.id, currentCount)
                 lastCopiedPulse.toggle()
                 emitLiveNotchEvent(label: first.allTags.first?.uppercased() ?? first.kind.shortLabel, kind: first.kind)
                 return
@@ -387,6 +389,7 @@ public final class ClipboardStore: ObservableObject {
                 filePaths: paths,
                 tags: extraTags
             )
+            lastActiveClipboardItem = (item.id, currentCount)
             insertItem(item)
             return
         }
@@ -394,7 +397,7 @@ public final class ClipboardStore: ObservableObject {
         // 2. Check images (screenshots, browser copy image, Figma exports)
         if let image = NSImage(pasteboard: pasteboard),
            pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-            captureImage(image, sourceApp: appName, bundleID: bundleID, extraTags: extraTags)
+            captureImage(image, sourceApp: appName, bundleID: bundleID, extraTags: extraTags, pasteboardChangeCount: currentCount)
             return
         }
 
@@ -404,6 +407,7 @@ public final class ClipboardStore: ObservableObject {
             guard !trimmed.isEmpty else { return }
 
             if let first = items.first, !first.isVaultSecret, first.content == text, first.kind != .image {
+                lastActiveClipboardItem = (first.id, currentCount)
                 lastCopiedPulse.toggle()
                 emitLiveNotchEvent(label: first.allTags.first?.uppercased() ?? first.kind.shortLabel, kind: first.kind)
                 return
@@ -413,6 +417,7 @@ public final class ClipboardStore: ObservableObject {
             if sensitivity.isSensitive {
                 if settings.storeSecretsInVault {
                     if let first = items.first, first.isVaultSecret, SecretVault.shared.open(first.content) == text {
+                        lastActiveClipboardItem = (first.id, currentCount)
                         lastCopiedPulse.toggle()
                         emitLiveNotchEvent(label: "VAULT", kind: .jwt)
                         return
@@ -424,7 +429,8 @@ public final class ClipboardStore: ObservableObject {
                         label: sensitivity.label,
                         sourceApp: appName,
                         bundleID: bundleID,
-                        extraTags: resolved.extraTags
+                        extraTags: resolved.extraTags,
+                        pasteboardChangeCount: currentCount
                     )
                     return
                 } else if settings.excludeSensitiveContent {
@@ -446,13 +452,14 @@ public final class ClipboardStore: ObservableObject {
                 sensitiveReason: sensitivity.reason,
                 tags: extraTags
             )
+            lastActiveClipboardItem = (newItem.id, currentCount)
             insertItem(newItem)
             return
         }
 
         // 4. Fallback image check if text wasn't matched
         if let image = NSImage(pasteboard: pasteboard) {
-            captureImage(image, sourceApp: appName, bundleID: bundleID, extraTags: extraTags)
+            captureImage(image, sourceApp: appName, bundleID: bundleID, extraTags: extraTags, pasteboardChangeCount: currentCount)
         }
     }
 
@@ -473,7 +480,13 @@ public final class ClipboardStore: ObservableObject {
         return url.deletingPathExtension().lastPathComponent
     }
 
-    private func captureImage(_ image: NSImage, sourceApp: String?, bundleID: String?, extraTags: [String]? = nil) {
+    private func captureImage(
+        _ image: NSImage,
+        sourceApp: String?,
+        bundleID: String?,
+        extraTags: [String]? = nil,
+        pasteboardChangeCount: Int? = nil
+    ) {
         guard let tiff = image.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: tiff),
               let pngData = bitmap.representation(using: .png, properties: [:]) else {
@@ -497,6 +510,9 @@ public final class ClipboardStore: ObservableObject {
             imageHeight: bitmap.pixelsHigh,
             tags: extraTags
         )
+        if let pasteboardChangeCount {
+            lastActiveClipboardItem = (item.id, pasteboardChangeCount)
+        }
         insertItem(item)
         refreshStorageUsage()
     }
@@ -508,7 +524,8 @@ public final class ClipboardStore: ObservableObject {
         label: String? = nil,
         sourceApp: String? = "NotchVault Vault",
         bundleID: String? = nil,
-        extraTags: [String] = []
+        extraTags: [String] = [],
+        pasteboardChangeCount: Int? = nil
     ) {
         let trimmed = plaintext.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let sealed = SecretVault.shared.seal(plaintext) else { return }
@@ -537,6 +554,9 @@ public final class ClipboardStore: ObservableObject {
             isEncrypted: true,
             maskedPreview: mask
         )
+        if let pasteboardChangeCount {
+            lastActiveClipboardItem = (item.id, pasteboardChangeCount)
+        }
         withAnimation(NotchVaultMotion.crisp) {
             items.insert(item, at: 0)
         }
@@ -834,6 +854,7 @@ public final class ClipboardStore: ObservableObject {
             pasteboard.clearContents()
             pasteboard.writeObjects(urls)
             lastChangeCount = pasteboard.changeCount
+            lastActiveClipboardItem = (item.id, lastChangeCount)
             bumpCopyCount(item.id)
             markRecentlyCopied(item.id)
             showToast(paths.count == 1 ? "Copied file" : "Copied \(paths.count) files")
@@ -844,6 +865,7 @@ public final class ClipboardStore: ObservableObject {
             pasteboard.clearContents()
             pasteboard.writeObjects([image])
             lastChangeCount = pasteboard.changeCount
+            lastActiveClipboardItem = (item.id, lastChangeCount)
             bumpCopyCount(item.id)
             markRecentlyCopied(item.id)
             showToast("Copied image")
@@ -854,6 +876,7 @@ public final class ClipboardStore: ObservableObject {
                 bumpCopyCount(item.id)
                 markRecentlyCopied(item.id)
                 copyToClipboard(plaintext, label: "Copied decrypted secret")
+                lastActiveClipboardItem = (item.id, lastChangeCount)
             } else {
                 showToast("Could not decrypt Vault item")
             }
@@ -862,6 +885,7 @@ public final class ClipboardStore: ObservableObject {
         bumpCopyCount(item.id)
         markRecentlyCopied(item.id)
         copyToClipboard(item.content, label: "Copied \(item.kind.shortLabel)")
+        lastActiveClipboardItem = (item.id, lastChangeCount)
     }
 
     public func copyTransformed(_ item: ClipboardItem) -> Bool {
@@ -948,6 +972,9 @@ public final class ClipboardStore: ObservableObject {
         guard !deletingItemIDs.contains(item.id),
               items.contains(where: { $0.id == item.id }) else { return }
 
+        // Clear the macOS system clipboard immediately if this deleted item is currently on it.
+        let clearedClipboard = clearPasteboardIfMatching(anyOf: [item])
+
         let performRemoval: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             let nextSelectedID = self.nextSelectionAfterDeleting(item)
@@ -963,7 +990,7 @@ public final class ClipboardStore: ObservableObject {
                 }
             }
             self.storage.saveHistory(self.items)
-            self.showToast("Deleted item")
+            self.showToast(clearedClipboard ? "Deleted item & cleared clipboard" : "Deleted item")
             if item.imageFileName != nil {
                 self.refreshStorageUsage()
             }
@@ -985,6 +1012,77 @@ public final class ClipboardStore: ObservableObject {
         }
     }
 
+    /// Clears `NSPasteboard.general` only when its live contents match one of the deleted items,
+    /// so deleting older history never wipes something unrelated currently on the clipboard.
+    @discardableResult
+    private func clearPasteboardIfMatching(anyOf deletedItems: [ClipboardItem]) -> Bool {
+        guard !deletedItems.isEmpty else { return false }
+        let currentCount = pasteboard.changeCount
+        let deletedIDs = Set(deletedItems.map(\.id))
+
+        var matched = false
+        if let active = lastActiveClipboardItem,
+           active.changeCount == currentCount,
+           deletedIDs.contains(active.id) {
+            matched = true
+        } else {
+            let currentText = pasteboard.string(forType: .string)
+            let currentFilePaths: [String]? = {
+                guard let urls = pasteboard.readObjects(
+                    forClasses: [NSURL.self],
+                    options: [.urlReadingFileURLsOnly: true]
+                ) as? [URL], !urls.isEmpty else {
+                    return nil
+                }
+                return urls.map(\.path)
+            }()
+            let isRemoteLive = (pasteboard.types ?? []).contains {
+                $0.rawValue.caseInsensitiveCompare(ClipboardSourceResolver.remoteClipboardType) == .orderedSame
+            }
+            let currentPNG: Data? = (!isRemoteLive && currentText == nil && currentFilePaths == nil)
+                ? pasteboard.data(forType: .png)
+                : nil
+
+            for item in deletedItems {
+                if item.kind == .fileReference,
+                   let paths = item.filePaths, !paths.isEmpty,
+                   currentFilePaths == paths {
+                    matched = true
+                    break
+                }
+                if item.kind == .image,
+                   let currentPNG,
+                   let fileName = item.imageFileName,
+                   let savedPNG = try? Data(contentsOf: storage.imageURL(for: fileName)),
+                   savedPNG == currentPNG {
+                    matched = true
+                    break
+                }
+                if item.isVaultSecret,
+                   let currentText,
+                   let plaintext = SecretVault.shared.open(item.content),
+                   plaintext == currentText {
+                    matched = true
+                    break
+                }
+                if !item.isVaultSecret,
+                   item.kind != .image,
+                   item.kind != .fileReference,
+                   let currentText,
+                   item.content == currentText {
+                    matched = true
+                    break
+                }
+            }
+        }
+
+        guard matched else { return false }
+        pasteboard.clearContents()
+        lastChangeCount = pasteboard.changeCount
+        lastActiveClipboardItem = nil
+        return true
+    }
+
     private func nextSelectionAfterDeleting(_ item: ClipboardItem) -> UUID? {
         let pool = item.isVaultSecret ? workspaceVaultItems : filteredItems
         guard let idx = pool.firstIndex(where: { $0.id == item.id }) else {
@@ -1003,6 +1101,8 @@ public final class ClipboardStore: ObservableObject {
         let validIDs = Set(targets.map(\.id)).subtracting(deletingItemIDs)
         let matching = items.filter { validIDs.contains($0.id) }
         guard !matching.isEmpty else { return }
+
+        let clearedClipboard = clearPasteboardIfMatching(anyOf: matching)
 
         let performRemoval: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
@@ -1023,7 +1123,8 @@ public final class ClipboardStore: ObservableObject {
                 }
             }
             self.storage.saveHistory(self.items)
-            self.showToast(matching.count == 1 ? "Deleted item" : "Deleted \(matching.count) items")
+            let base = matching.count == 1 ? "Deleted item" : "Deleted \(matching.count) items"
+            self.showToast(clearedClipboard ? "\(base) & cleared clipboard" : base)
             if removedImage {
                 self.refreshStorageUsage()
             }
@@ -1063,6 +1164,8 @@ public final class ClipboardStore: ObservableObject {
         let removeIDs = Set(toRemove.map(\.id))
         guard !removeIDs.isEmpty else { return }
 
+        let clearedClipboard = clearPasteboardIfMatching(anyOf: toRemove)
+
         let performClear: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             for item in toRemove {
@@ -1077,7 +1180,8 @@ public final class ClipboardStore: ObservableObject {
                 self.selectedItemID = self.items.first?.id
             }
             self.storage.saveHistory(self.items)
-            self.showToast(keepPinned ? "Cleared unpinned history" : "Cleared all history")
+            let base = keepPinned ? "Cleared unpinned history" : "Cleared all history"
+            self.showToast(clearedClipboard ? "\(base) & cleared clipboard" : base)
             self.refreshStorageUsage()
         }
 
