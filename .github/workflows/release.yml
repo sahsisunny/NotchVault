@@ -1,0 +1,123 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag name (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build, Package & Release (Ad-Hoc Signed)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode / Swift 6 toolchain
+        run: |
+          echo "Swift version:"
+          swift --version
+          xcodebuild -version
+
+      - name: Determine version & tag
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag_name }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run tests, build release binary, and ad-hoc sign .app
+        env:
+          CODESIGN_IDENTITY: "-"
+        run: |
+          chmod +x scripts/package-app.sh
+          ./scripts/package-app.sh
+
+      - name: Create ZIP and DMG archives + SHA-256 checksums
+        id: artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          OUT_DIR="dist/release"
+          DMG_STAGE="dist/dmg-stage"
+          ZIP_PATH="${OUT_DIR}/NotchVault-${VERSION}-macOS.zip"
+          DMG_PATH="${OUT_DIR}/NotchVault-${VERSION}-macOS.dmg"
+          SUMS_PATH="${OUT_DIR}/SHA256SUMS.txt"
+
+          rm -rf "${OUT_DIR}" "${DMG_STAGE}"
+          mkdir -p "${OUT_DIR}" "${DMG_STAGE}"
+
+          # Preserve macOS metadata and bundle symlinks in ZIP
+          ditto -c -k --sequesterRsrc --keepParent dist/NotchVault.app "${ZIP_PATH}"
+
+          # Create drag-to-Applications DMG
+          cp -R dist/NotchVault.app "${DMG_STAGE}/NotchVault.app"
+          ln -s /Applications "${DMG_STAGE}/Applications"
+          hdiutil create \
+            -volname "NotchVault" \
+            -srcfolder "${DMG_STAGE}" \
+            -ov \
+            -format UDZO \
+            "${DMG_PATH}"
+          rm -rf "${DMG_STAGE}"
+
+          (
+            cd "${OUT_DIR}"
+            shasum -a 256 "NotchVault-${VERSION}-macOS.zip" "NotchVault-${VERSION}-macOS.dmg" > "SHA256SUMS.txt"
+          )
+
+          ls -lh "${OUT_DIR}"
+          cat "${SUMS_PATH}"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NotchVault-${{ steps.meta.outputs.version }}-macOS
+          path: dist/release/*
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: NotchVault ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(steps.meta.outputs.tag, '-') }}
+          body: |
+            ## NotchVault ${{ steps.meta.outputs.tag }}
+
+            Local-first macOS clipboard manager and AES-256-GCM encrypted secrets vault for the MacBook notch.
+
+            ### Installation (Ad-Hoc Signed — No Apple Developer Account)
+            This build is **ad-hoc signed** and not notarized with Apple. After dragging `NotchVault.app` into `/Applications`:
+            - **Option 1 (UI):** Right-click `NotchVault.app` → **Open** (or allow it under **System Settings → Privacy & Security → Open Anyway**).
+            - **Option 2 (Terminal):**
+              ```bash
+              xattr -dr com.apple.quarantine /Applications/NotchVault.app
+              ```
+
+            ### Assets
+            - `NotchVault-${{ steps.meta.outputs.version }}-macOS.dmg` — Drag-and-drop installer image
+            - `NotchVault-${{ steps.meta.outputs.version }}-macOS.zip` — Direct zipped app bundle
+            - `SHA256SUMS.txt` — Integrity checksums
+          files: |
+            dist/release/NotchVault-${{ steps.meta.outputs.version }}-macOS.dmg
+            dist/release/NotchVault-${{ steps.meta.outputs.version }}-macOS.zip
+            dist/release/SHA256SUMS.txt
