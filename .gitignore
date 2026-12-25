@@ -29,3 +29,6 @@ DerivedData/
 
 # Graphify
 graphify-out/
+
+# Netlify local link state
+.netlify

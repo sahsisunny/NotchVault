@@ -1,0 +1,62 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+[build]
+  base = "web"
+  command = "npm run build"
+  publish = ".next"
+  # Only rebuild Netlify when web/ or CHANGELOG.md changes (skips pure Swift/macOS commits)
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../CHANGELOG.md"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NEXT_TELEMETRY_DISABLED = "1"
+
+# Zero-config Next.js OpenNext adapter (intentionally unpinned so Netlify auto-updates it)
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+# Production context (https://notchvault.sunnysahsi.com)
+[context.production]
+  command = "npm run build"
+  [context.production.environment]
+    NEXT_PUBLIC_SITE_URL = "https://notchvault.sunnysahsi.com"
+
+# Deploy Previews (PRs)
+[context.deploy-preview]
+  command = "npm run build"
+
+# Branch deploys (e.g. uat, staging)
+[context.branch-deploy]
+  command = "npm run build"
+
+[context.uat]
+  command = "npm run build"
+
+# Local emulation via `netlify dev`
+[dev]
+  command = "npm run dev"
+  targetPort = 3000
+  port = 8888
+  framework = "#custom"
+
+# Global security headers for static assets stored on Netlify CDN
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+
+# Long-lived caching for optimized brand icons
+[[headers]]
+  for = "/images/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# Caching + range support for Trailer & Full Walkthrough MP4 videos and VTT captions
+[[headers]]
+  for = "/videos/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800, stale-while-revalidate=86400"
+    Accept-Ranges = "bytes"

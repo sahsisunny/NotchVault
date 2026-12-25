@@ -360,6 +360,8 @@ public final class ClipboardStore: ObservableObject {
             let paths = urls.map(\.path)
             let content = paths.joined(separator: "\n")
             if let first = items.first, first.kind == .fileReference, first.filePaths == paths {
+                lastCopiedPulse.toggle()
+                emitLiveNotchEvent(label: first.allTags.first?.uppercased() ?? first.kind.shortLabel, kind: first.kind)
                 return
             }
             let item = ClipboardItem(
@@ -387,6 +389,8 @@ public final class ClipboardStore: ObservableObject {
             guard !trimmed.isEmpty else { return }
 
             if let first = items.first, !first.isVaultSecret, first.content == text, first.kind != .image {
+                lastCopiedPulse.toggle()
+                emitLiveNotchEvent(label: first.allTags.first?.uppercased() ?? first.kind.shortLabel, kind: first.kind)
                 return
             }
 
@@ -394,6 +398,8 @@ public final class ClipboardStore: ObservableObject {
             if sensitivity.isSensitive {
                 if settings.storeSecretsInVault {
                     if let first = items.first, first.isVaultSecret, SecretVault.shared.open(first.content) == text {
+                        lastCopiedPulse.toggle()
+                        emitLiveNotchEvent(label: "VAULT", kind: .jwt)
                         return
                     }
                     saveSecretToVault(
