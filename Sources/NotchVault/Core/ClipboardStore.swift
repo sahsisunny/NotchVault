@@ -1,0 +1,1233 @@
+import AppKit
+import Combine
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+import NotchVaultCore
+
+public struct NotchLiveEvent: Equatable, Sendable {
+    public let id: UUID
+    public let label: String
+    public let kind: ContentKind
+
+    public init(id: UUID = UUID(), label: String, kind: ContentKind) {
+        self.id = id
+        self.label = label
+        self.kind = kind
+    }
+}
+
+@MainActor
+public final class ClipboardStore: ObservableObject {
+    @Published public var items: [ClipboardItem] = []
+    @Published public var collections: [ClipboardCollection] = []
+    @Published public var settings: AppSettings
+    @Published public var searchQuery: String = ""
+    @Published public var activeFilterGroup: ContentFilterGroup = .all
+    @Published public var selectedItemID: UUID?
+    @Published public var toastMessage: String?
+    @Published public var lastError: String?
+    @Published public var lastCopiedPulse: Bool = false
+    public var onShortcutsChanged: ((ShortcutBinding, ShortcutBinding) -> Void)?
+    @Published public var liveNotchEvent: NotchLiveEvent?
+    @Published public var recentlyCopiedItemID: UUID?
+    @Published public var deletingItemIDs: Set<UUID> = []
+    @Published public var isNotchExpanded: Bool = false
+    @Published public var isPreviewingNotchSize: Bool = false
+    @Published public var requestedSettingsNavigation: Bool = false
+    @Published public var requestedAboutNavigation: Bool = false
+    @Published public private(set) var storageUsage: StorageUsage = .empty
+    @Published public private(set) var isCalculatingStorage: Bool = false
+
+    public let storage = ClipboardStorage()
+    private let pasteboard = NSPasteboard.general
+    private var lastChangeCount: Int
+    private var monitorTimer: Timer?
+    private var ignoringNextChange = false
+    private var imageCache: [String: NSImage] = [:]
+
+    public init() {
+        let loadedSettings = storage.loadSettings()
+        self.settings = loadedSettings
+        let catalogNames = Set(ClipboardCollection.allCatalogCollections.map { $0.name.lowercased() })
+        var loadedCols = storage.loadCollections().filter { col in
+            let lower = col.name.lowercased()
+            return !ClipboardCollection.legacyDefaultNames.contains(lower) && catalogNames.contains(lower)
+        }
+        if loadedCols.isEmpty {
+            loadedCols = loadedSettings.userProfile.defaultCollections
+        }
+        self.collections = loadedCols
+        self.storage.saveCollections(loadedCols)
+        self.lastChangeCount = pasteboard.changeCount
+
+        let validColIDs = Set(loadedCols.map(\.id))
+        let historyResult = storage.loadHistoryResult()
+        let loadedItems = historyResult.items
+        if let loadErr = historyResult.error {
+            self.items = []
+            self.lastError = loadErr
+        } else if loadedItems.isEmpty {
+            self.items = Self.seedDemoItems()
+            if loadedSettings.autoOrganizeCollections {
+                _ = autoOrganizeUnassigned()
+            }
+            self.storage.saveHistory(self.items)
+        } else {
+            self.items = loadedItems.map { item in
+                var copy = item
+                if let cid = copy.collectionID, !validColIDs.contains(cid) {
+                    copy.collectionID = nil
+                }
+                return copy
+            }
+            if loadedSettings.autoOrganizeCollections {
+                let changed = autoOrganizeUnassigned()
+                if changed > 0 {
+                    self.storage.saveHistory(self.items)
+                }
+            }
+            if historyResult.migrated {
+                self.toastMessage = "Updated local history format"
+            }
+        }
+        if loadedSettings.storeSecretsInVault {
+            let migrated = migrateExistingSecretsToVault()
+            if migrated > 0 {
+                self.storage.saveHistory(self.items)
+            }
+        }
+        self.selectedItemID = self.workspaceItems.first?.id
+
+        startMonitoring()
+    }
+
+    public var vaultItems: [ClipboardItem] {
+        applySearch(items.filter(\.isVaultSecret), includeFilterGroup: true)
+    }
+
+    public var workspaceItems: [ClipboardItem] {
+        applySearch(items.filter { !$0.isVaultSecret }, includeFilterGroup: false)
+    }
+
+    public var workspacePinnedItems: [ClipboardItem] {
+        applySearch(items.filter { $0.isPinned && !$0.isVaultSecret }, includeFilterGroup: false)
+    }
+
+    public var workspaceVaultItems: [ClipboardItem] {
+        applySearch(items.filter(\.isVaultSecret), includeFilterGroup: false)
+    }
+
+    public var filteredItems: [ClipboardItem] {
+        applySearch(items.filter { !$0.isVaultSecret }, includeFilterGroup: true)
+    }
+
+    public var pinnedItems: [ClipboardItem] {
+        applySearch(items.filter { $0.isPinned && !$0.isVaultSecret }, includeFilterGroup: true)
+    }
+
+    public var snippets: [ClipboardItem] {
+        applySearch(items.filter { ($0.isSnippet || $0.isPinned) && !$0.isVaultSecret }, includeFilterGroup: true)
+    }
+
+    public var activeProfile: UserProfile {
+        settings.userProfile
+    }
+
+    /// All user-enabled collections across any profile (profile only determines initial recommendations).
+    public var visibleCollections: [ClipboardCollection] {
+        collections
+    }
+
+    public var nonEmptyVisibleCollections: [ClipboardCollection] {
+        collections.filter { itemCount(in: $0) > 0 }
+    }
+
+    public func switchProfile(to profile: UserProfile, replaceWithRecommendations: Bool = false) {
+        updateSettings { $0.userProfile = profile }
+        if replaceWithRecommendations {
+            applySelectedCollections(names: ClipboardCollection.recommendedNames(for: profile), showFeedback: false)
+        } else {
+            for defaultCol in profile.defaultCollections {
+                if !collections.contains(where: { $0.name.caseInsensitiveCompare(defaultCol.name) == .orderedSame }) {
+                    collections.append(defaultCol)
+                }
+            }
+            storage.saveCollections(collections)
+            if settings.autoOrganizeCollections {
+                _ = autoOrganizeUnassigned()
+                storage.saveHistory(items)
+            }
+        }
+        if !profile.visibleFilterGroups.contains(activeFilterGroup) {
+            activeFilterGroup = .all
+        }
+        showToast("Switched to \(profile.rawValue) recommendations")
+    }
+
+    public func applySelectedCollections(names: Set<String>, showFeedback: Bool = true) {
+        let lowerSelected = Set(names.map { $0.lowercased() })
+        let existingByName = Dictionary(
+            collections.map { ($0.name.lowercased(), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var updatedCols: [ClipboardCollection] = []
+        for catalogCol in ClipboardCollection.allCatalogCollections {
+            let key = catalogCol.name.lowercased()
+            guard lowerSelected.contains(key) else { continue }
+            updatedCols.append(existingByName[key] ?? catalogCol)
+        }
+
+        let validIDs = Set(updatedCols.map(\.id))
+        withAnimation(NotchVaultMotion.crisp) {
+            collections = updatedCols
+            for i in items.indices where !items[i].isVaultSecret {
+                if let cid = items[i].collectionID, !validIDs.contains(cid) {
+                    items[i].collectionID = nil
+                }
+            }
+        }
+        let reorganized = settings.autoOrganizeCollections ? autoOrganizeUnassigned() : 0
+        storage.saveCollections(collections)
+        storage.saveHistory(items)
+        if showFeedback {
+            if reorganized > 0 {
+                showToast("Enabled \(collections.count) categories · organized \(reorganized) clip\(reorganized == 1 ? "" : "s")")
+            } else {
+                showToast("Enabled \(collections.count) categor\(collections.count == 1 ? "y" : "ies")")
+            }
+        }
+    }
+
+    public func potentialItemCount(for catalogCollection: ClipboardCollection) -> Int {
+        items.filter { !$0.isVaultSecret && SmartCollectionMatcher.matchesSmartRule(item: $0, collectionName: catalogCollection.name) }.count
+    }
+
+    public func items(in collection: ClipboardCollection) -> [ClipboardItem] {
+        applySearch(items.filter { !$0.isVaultSecret && SmartCollectionMatcher.matches(item: $0, collection: collection) }, includeFilterGroup: false)
+    }
+
+    public func itemCount(in collection: ClipboardCollection) -> Int {
+        items.filter { !$0.isVaultSecret && SmartCollectionMatcher.matches(item: $0, collection: collection) }.count
+    }
+
+    @discardableResult
+    public func autoOrganizeUnassigned() -> Int {
+        var updated = 0
+        for i in items.indices {
+            if items[i].isVaultSecret { continue }
+            if items[i].collectionID == nil,
+               let match = SmartCollectionMatcher.suggestedCollection(for: items[i], in: visibleCollections) ?? SmartCollectionMatcher.suggestedCollection(for: items[i], in: collections) {
+                items[i].collectionID = match.id
+                updated += 1
+            }
+            if items[i].allTags.isEmpty {
+                let suggested = SmartTagger.suggestTags(for: items[i])
+                if !suggested.isEmpty {
+                    items[i].tags = suggested
+                    updated += 1
+                }
+            }
+        }
+        return updated
+    }
+
+    public func runAutoOrganizeWithFeedback() {
+        let count = autoOrganizeUnassigned()
+        if count > 0 {
+            storage.saveHistory(items)
+            showToast("Smart-organized \(count) item\(count == 1 ? "" : "s")")
+        } else {
+            showToast("All matching clips are already organized")
+        }
+    }
+
+    private func applySearch(_ source: [ClipboardItem], includeFilterGroup: Bool) -> [ClipboardItem] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return source.filter { item in
+            if includeFilterGroup {
+                let matchesGroup = (activeFilterGroup == .all) || (item.kind.filterGroup == activeFilterGroup)
+                guard matchesGroup else { return false }
+            }
+            guard !query.isEmpty else { return true }
+            let contentMatches = !item.isVaultSecret && item.content.localizedCaseInsensitiveContains(query)
+            return contentMatches ||
+                item.kind.rawValue.localizedCaseInsensitiveContains(query) ||
+                item.kind.shortLabel.localizedCaseInsensitiveContains(query) ||
+                item.allTags.contains { $0.localizedCaseInsensitiveContains(query) } ||
+                (item.language?.localizedCaseInsensitiveContains(query) ?? false) ||
+                (item.sourceApp?.localizedCaseInsensitiveContains(query) ?? false) ||
+                (item.snippetTitle?.localizedCaseInsensitiveContains(query) ?? false) ||
+                (item.sensitiveReason?.localizedCaseInsensitiveContains(query) ?? false) ||
+                (item.maskedPreview?.localizedCaseInsensitiveContains(query) ?? false)
+        }
+    }
+
+    public var latestItem: ClipboardItem? {
+        items.first { !$0.isVaultSecret }
+    }
+
+    public var selectedItem: ClipboardItem? {
+        if let id = selectedItemID, let match = items.first(where: { $0.id == id && !$0.isVaultSecret }) {
+            return match
+        }
+        return filteredItems.first
+    }
+
+    public func loadImage(for item: ClipboardItem) -> NSImage? {
+        guard let name = item.imageFileName else { return nil }
+        return loadImage(fileName: name)
+    }
+
+    public func loadImage(fileName: String) -> NSImage? {
+        if let cached = imageCache[fileName] { return cached }
+        let url = storage.imageURL(for: fileName)
+        guard let img = NSImage(contentsOf: url) else { return nil }
+        imageCache[fileName] = img
+        return img
+    }
+
+    public func refreshStorageUsage() {
+        isCalculatingStorage = true
+        let storageRef = storage
+        Task.detached(priority: .utility) {
+            let usage = storageRef.calculateStorageUsage()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.storageUsage = usage
+                self.isCalculatingStorage = false
+            }
+        }
+    }
+
+    public func deleteStoredImage(_ info: StoredImageInfo) {
+        if let linkedItem = items.first(where: { $0.imageFileName == info.fileName }) {
+            deleteItem(linkedItem)
+            return
+        }
+        imageCache.removeValue(forKey: info.fileName)
+        storage.deleteImage(fileName: info.fileName)
+        showToast("Deleted image")
+        refreshStorageUsage()
+    }
+
+    public func count(for group: ContentFilterGroup) -> Int {
+        let nonVault = items.filter { !$0.isVaultSecret }
+        if group == .all { return nonVault.count }
+        return nonVault.filter { $0.kind.filterGroup == group }.count
+    }
+
+    // MARK: - Monitoring
+    public func startMonitoring() {
+        monitorTimer?.invalidate()
+        monitorTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkPasteboard()
+            }
+        }
+    }
+
+    public func stopMonitoring() {
+        monitorTimer?.invalidate()
+        monitorTimer = nil
+    }
+
+    private func checkPasteboard() {
+        guard !settings.isMonitoringPaused else { return }
+        let currentCount = pasteboard.changeCount
+        guard currentCount != lastChangeCount else { return }
+        lastChangeCount = currentCount
+
+        if ignoringNextChange {
+            ignoringNextChange = false
+            return
+        }
+
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let bundleID = frontApp?.bundleIdentifier
+        let appName = frontApp?.localizedName
+
+        if PrivacyManager.isAppExcluded(bundleID: bundleID, settings: settings) {
+            return
+        }
+
+        // 1. Check file references FIRST because Finder also puts the filename as .string
+        if let urls = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], !urls.isEmpty {
+            let paths = urls.map(\.path)
+            let content = paths.joined(separator: "\n")
+            if let first = items.first, first.kind == .fileReference, first.filePaths == paths {
+                return
+            }
+            let item = ClipboardItem(
+                content: content,
+                kind: .fileReference,
+                timestamp: Date(),
+                sourceApp: appName,
+                sourceBundleID: bundleID,
+                filePaths: paths
+            )
+            insertItem(item)
+            return
+        }
+
+        // 2. Check images (screenshots, browser copy image, Figma exports)
+        if let image = NSImage(pasteboard: pasteboard),
+           pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
+            captureImage(image, sourceApp: appName, bundleID: bundleID)
+            return
+        }
+
+        // 3. Check text / code / structured formats
+        if let text = pasteboard.string(forType: .string) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+
+            if let first = items.first, !first.isVaultSecret, first.content == text, first.kind != .image {
+                return
+            }
+
+            let sensitivity = PrivacyManager.inspect(text)
+            if sensitivity.isSensitive {
+                if settings.storeSecretsInVault {
+                    if let first = items.first, first.isVaultSecret, SecretVault.shared.open(first.content) == text {
+                        return
+                    }
+                    saveSecretToVault(
+                        plaintext: text,
+                        title: nil,
+                        reason: sensitivity.reason ?? "Secret",
+                        label: sensitivity.label,
+                        sourceApp: appName,
+                        bundleID: bundleID
+                    )
+                    return
+                } else if settings.excludeSensitiveContent {
+                    showToast("Blocked sensitive item (\(sensitivity.reason ?? "Secret"))")
+                    emitLiveNotchEvent(label: "Blocked", kind: .jwt)
+                    return
+                }
+            }
+
+            let detected = ClipboardIntelligence.detect(text)
+            let newItem = ClipboardItem(
+                content: text,
+                kind: detected.kind,
+                language: detected.language,
+                timestamp: Date(),
+                sourceApp: appName,
+                sourceBundleID: bundleID,
+                isSensitive: sensitivity.isSensitive,
+                sensitiveReason: sensitivity.reason
+            )
+            insertItem(newItem)
+            return
+        }
+
+        // 4. Fallback image check if text wasn't matched
+        if let image = NSImage(pasteboard: pasteboard) {
+            captureImage(image, sourceApp: appName, bundleID: bundleID)
+        }
+    }
+
+    private func captureImage(_ image: NSImage, sourceApp: String?, bundleID: String?) {
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let pngData = bitmap.representation(using: .png, properties: [:]) else {
+            return
+        }
+        let id = UUID()
+        guard let fileName = storage.saveImageData(pngData, id: id) else {
+            reportError("Could not save copied image to disk")
+            return
+        }
+        imageCache[fileName] = image
+        let item = ClipboardItem(
+            id: id,
+            content: "",
+            kind: .image,
+            timestamp: Date(),
+            sourceApp: sourceApp,
+            sourceBundleID: bundleID,
+            imageFileName: fileName,
+            imageWidth: bitmap.pixelsWide,
+            imageHeight: bitmap.pixelsHigh
+        )
+        insertItem(item)
+        refreshStorageUsage()
+    }
+
+    public func saveSecretToVault(
+        plaintext: String,
+        title: String?,
+        reason: String = "Secret",
+        label: String? = nil,
+        sourceApp: String? = "NotchVault Vault",
+        bundleID: String? = nil
+    ) {
+        let trimmed = plaintext.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let sealed = SecretVault.shared.seal(plaintext) else { return }
+        let mask = SecretVault.mask(plaintext)
+        let labelTag: String = {
+            if let label, !label.isEmpty { return label }
+            if let detected = PrivacyManager.inspect(trimmed).label { return detected }
+            let r = reason.lowercased()
+            if r.contains("private") { return "Private Key" }
+            if r.contains("api") { return "API Key" }
+            if r.contains("password") { return "Password" }
+            return "Token"
+        }()
+        let item = ClipboardItem(
+            content: sealed,
+            kind: labelTag == "Token" ? .jwt : .plainText,
+            timestamp: Date(),
+            sourceApp: sourceApp,
+            sourceBundleID: bundleID,
+            isPinned: true,
+            isSensitive: true,
+            sensitiveReason: reason,
+            snippetTitle: title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? title : labelTag,
+            tags: [labelTag, "Encrypted"],
+            isEncrypted: true,
+            maskedPreview: mask
+        )
+        withAnimation(NotchVaultMotion.crisp) {
+            items.insert(item, at: 0)
+        }
+        storage.saveHistory(items)
+        lastCopiedPulse.toggle()
+        emitLiveNotchEvent(label: "VAULT", kind: .jwt)
+        showToast("Encrypted & saved to Vault")
+    }
+
+    @discardableResult
+    public func migrateExistingSecretsToVault() -> Int {
+        var migrated = 0
+        for i in items.indices {
+            let candidate = items[i]
+            guard !candidate.isVaultSecret,
+                  candidate.sensitiveReason != "User restored",
+                  candidate.kind != .image,
+                  candidate.kind != .fileReference else { continue }
+            let sensitivity = PrivacyManager.inspect(candidate.content)
+            guard sensitivity.isSensitive,
+                  let sealed = SecretVault.shared.seal(candidate.content) else { continue }
+            let mask = SecretVault.mask(candidate.content)
+            let labelTag = sensitivity.label ?? "Token"
+            items[i] = ClipboardItem(
+                id: candidate.id,
+                content: sealed,
+                kind: labelTag == "Token" ? .jwt : .plainText,
+                timestamp: candidate.timestamp,
+                sourceApp: candidate.sourceApp,
+                sourceBundleID: candidate.sourceBundleID,
+                isPinned: true,
+                isSensitive: true,
+                sensitiveReason: sensitivity.reason,
+                collectionID: nil,
+                snippetTitle: candidate.snippetTitle ?? labelTag,
+                copyCount: candidate.copyCount,
+                tags: [labelTag, "Encrypted"],
+                isEncrypted: true,
+                maskedPreview: mask
+            )
+            migrated += 1
+        }
+        return migrated
+    }
+
+    public func moveVaultItemToHistory(_ item: ClipboardItem) {
+        guard item.isVaultSecret, let plaintext = SecretVault.shared.open(item.content) else {
+            showToast("Could not decrypt Vault item")
+            return
+        }
+        let detected = ClipboardIntelligence.detect(plaintext)
+        let restored = ClipboardItem(
+            id: item.id,
+            content: plaintext,
+            kind: detected.kind,
+            language: detected.language,
+            timestamp: item.timestamp,
+            sourceApp: item.sourceApp,
+            sourceBundleID: item.sourceBundleID,
+            isPinned: false,
+            isSensitive: false,
+            sensitiveReason: "User restored",
+            copyCount: item.copyCount
+        )
+        withAnimation(NotchVaultMotion.crisp) {
+            items.removeAll { $0.id == item.id }
+        }
+        insertItem(restored)
+        showToast("Moved back to History")
+    }
+
+    public func revealSecret(_ item: ClipboardItem) -> String? {
+        guard item.isVaultSecret else { return item.content }
+        return SecretVault.shared.open(item.content)
+    }
+
+    public func copySecretWithAutoClear(_ item: ClipboardItem, seconds: Int = 30) {
+        guard item.isVaultSecret, let plaintext = SecretVault.shared.open(item.content) else {
+            showToast("Could not decrypt Vault item")
+            return
+        }
+        bumpCopyCount(item.id)
+        markRecentlyCopied(item.id)
+        copyToClipboard(plaintext, label: "Copied secret (clears in \(seconds)s)")
+        let targetChangeCount = pasteboard.changeCount
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
+            guard let self, self.pasteboard.changeCount == targetChangeCount else { return }
+            self.ignoringNextChange = true
+            self.pasteboard.clearContents()
+            self.lastChangeCount = self.pasteboard.changeCount
+            self.showToast("Cleared secret from clipboard")
+        }
+    }
+
+    public func moveItemToVault(_ item: ClipboardItem) {
+        guard !item.isVaultSecret, item.kind != .image, item.kind != .fileReference else { return }
+        let plaintext = item.content
+        guard !plaintext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let reason = PrivacyManager.inspect(plaintext).reason ?? item.kind.rawValue
+        saveSecretToVault(
+            plaintext: plaintext,
+            title: item.snippetTitle,
+            reason: reason,
+            sourceApp: item.sourceApp ?? "NotchVault",
+            bundleID: item.sourceBundleID
+        )
+        withAnimation(NotchVaultMotion.crisp) {
+            items.removeAll { $0.id == item.id }
+            if selectedItemID == item.id {
+                selectedItemID = workspaceItems.first?.id
+            }
+        }
+        storage.saveHistory(items)
+        showToast("Moved & encrypted in Vault")
+    }
+
+    public func updateItemContent(_ item: ClipboardItem, content: String, label: String = "Updated clip") {
+        guard !item.isVaultSecret, let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[idx].content = content
+        items[idx].characterCount = content.count
+        storage.saveHistory(items)
+        showToast(label)
+    }
+
+    public func updateItemTitle(_ item: ClipboardItem, title: String) {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[idx].snippetTitle = cleaned
+        storage.saveHistory(items)
+        showToast("Updated title")
+    }
+
+    public func insertItem(_ item: ClipboardItem) {
+        var enriched = item
+        // 1. Instant deterministic tags (language, Token, Password, API Key, file type) in 0ms
+        let instantTags = SmartTagger.suggestTags(for: enriched)
+        if !instantTags.isEmpty {
+            enriched.tags = SmartTagger.mergeTags(existing: enriched.allTags, incoming: instantTags)
+        }
+        // 2. Instant smart collection assignment
+        if settings.autoOrganizeCollections && enriched.collectionID == nil {
+            enriched.collectionID = SmartCollectionMatcher.suggestedCollection(for: enriched, in: visibleCollections)?.id
+                ?? SmartCollectionMatcher.suggestedCollection(for: enriched, in: collections)?.id
+        }
+        withAnimation(NotchVaultMotion.crisp) {
+            items.insert(enriched, at: 0)
+            applyRetentionAndLimit()
+            selectedItemID = enriched.id
+        }
+        storage.saveHistory(items)
+        lastCopiedPulse.toggle()
+        emitLiveNotchEvent(label: enriched.allTags.first?.uppercased() ?? enriched.kind.shortLabel, kind: enriched.kind)
+
+        // 3. Immediate non-blocking on-device Apple Intelligence refinement for EVERY copy
+        if settings.enableAppleIntelligence {
+            let targetID = enriched.id
+            let snapshotItem = enriched
+            let snapshotCollections = visibleCollections
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let result = await AppleIntelligenceService.shared.autoCategorize(
+                    item: snapshotItem,
+                    collections: snapshotCollections,
+                    enabled: self.settings.enableAppleIntelligence
+                )
+                guard let idx = self.items.firstIndex(where: { $0.id == targetID }) else { return }
+                var changed = false
+                if self.settings.autoOrganizeCollections,
+                   let newCol = result.collectionID,
+                   self.items[idx].collectionID == nil {
+                    self.items[idx].collectionID = newCol
+                    changed = true
+                }
+                if let newKind = result.kind, self.items[idx].kind == .plainText {
+                    self.items[idx].kind = newKind
+                    changed = true
+                }
+                if !result.tags.isEmpty {
+                    let merged = SmartTagger.mergeTags(existing: self.items[idx].allTags, incoming: result.tags, limit: 4)
+                    if merged != self.items[idx].allTags {
+                        self.items[idx].tags = merged
+                        changed = true
+                    }
+                }
+                if changed {
+                    self.storage.saveHistory(self.items)
+                }
+            }
+        }
+    }
+
+    public func previewNotchCaptureAnimation(label: String? = nil, kind: ContentKind? = nil) {
+        if isPreviewingNotchSize {
+            isPreviewingNotchSize = false
+        }
+        if isNotchExpanded {
+            isNotchExpanded = false
+        }
+        let samples: [(String, ContentKind)] = [
+            ("Code", .code),
+            ("URL", .url),
+            ("Image", .image),
+            ("VAULT", .jwt)
+        ]
+        let chosen = (label != nil && kind != nil) ? (label!, kind!) : samples.randomElement()!
+        SoundEffectsManager.shared.play(
+            for: chosen.1,
+            isVault: chosen.0.uppercased().contains("VAULT"),
+            settings: settings
+        )
+        let event = NotchLiveEvent(label: chosen.0, kind: chosen.1)
+        withAnimation(NotchVaultMotion.notchMorph) {
+            liveNotchEvent = event
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_900_000_000)
+            if self.liveNotchEvent?.id == event.id {
+                withAnimation(NotchVaultMotion.notchMorph) {
+                    self.liveNotchEvent = nil
+                }
+            }
+        }
+    }
+
+    public func previewNotchOpenAnimation() {
+        isPreviewingNotchSize = false
+        liveNotchEvent = nil
+        if isNotchExpanded {
+            isNotchExpanded = false
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 380_000_000)
+                self.isNotchExpanded = true
+                try? await Task.sleep(nanoseconds: 1_750_000_000)
+                if !self.isPreviewingNotchSize {
+                    self.isNotchExpanded = false
+                }
+            }
+        } else {
+            isNotchExpanded = true
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_750_000_000)
+                if !self.isPreviewingNotchSize {
+                    self.isNotchExpanded = false
+                }
+            }
+        }
+    }
+
+    private func emitLiveNotchEvent(label: String, kind: ContentKind) {
+        SoundEffectsManager.shared.play(
+            for: kind,
+            isVault: label.uppercased().contains("VAULT"),
+            settings: settings
+        )
+        guard settings.showLiveCopyPulseInNotch else { return }
+        let event = NotchLiveEvent(label: label, kind: kind)
+        withAnimation(NotchVaultMotion.notchMorph) {
+            liveNotchEvent = event
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_900_000_000)
+            if self.liveNotchEvent?.id == event.id {
+                withAnimation(NotchVaultMotion.notchMorph) {
+                    self.liveNotchEvent = nil
+                }
+            }
+        }
+    }
+
+    // MARK: - Actions
+    public func copyToClipboard(_ text: String, label: String = "Copied to clipboard") {
+        ignoringNextChange = true
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        lastChangeCount = pasteboard.changeCount
+        showToast(label)
+    }
+
+    public func copyItem(_ item: ClipboardItem) {
+        if item.kind == .fileReference, let paths = item.filePaths, !paths.isEmpty {
+            let urls = paths.map { URL(fileURLWithPath: $0) as NSURL }
+            ignoringNextChange = true
+            pasteboard.clearContents()
+            pasteboard.writeObjects(urls)
+            lastChangeCount = pasteboard.changeCount
+            bumpCopyCount(item.id)
+            markRecentlyCopied(item.id)
+            showToast(paths.count == 1 ? "Copied file" : "Copied \(paths.count) files")
+            return
+        }
+        if item.kind == .image, let image = loadImage(for: item) {
+            ignoringNextChange = true
+            pasteboard.clearContents()
+            pasteboard.writeObjects([image])
+            lastChangeCount = pasteboard.changeCount
+            bumpCopyCount(item.id)
+            markRecentlyCopied(item.id)
+            showToast("Copied image")
+            return
+        }
+        if item.isVaultSecret {
+            if let plaintext = SecretVault.shared.open(item.content) {
+                bumpCopyCount(item.id)
+                markRecentlyCopied(item.id)
+                copyToClipboard(plaintext, label: "Copied decrypted secret")
+            } else {
+                showToast("Could not decrypt Vault item")
+            }
+            return
+        }
+        bumpCopyCount(item.id)
+        markRecentlyCopied(item.id)
+        copyToClipboard(item.content, label: "Copied \(item.kind.shortLabel)")
+    }
+
+    public func copyTransformed(_ item: ClipboardItem) -> Bool {
+        switch item.kind {
+        case .json:
+            if let formatted = try? ClipboardIntelligence.formatJSON(item.content) {
+                copyToClipboard(formatted, label: "Copied formatted JSON")
+                return true
+            }
+        case .sql:
+            copyToClipboard(ClipboardIntelligence.formatSQL(item.content), label: "Copied formatted SQL")
+            return true
+        case .url:
+            if let clean = ClipboardIntelligence.stripURLQuery(item.content) {
+                copyToClipboard(clean, label: "Copied clean URL")
+                return true
+            }
+        case .hexColor:
+            if let c = ClipboardIntelligence.parseColor(item.content) {
+                copyToClipboard(c.rgbString, label: "Copied \(c.rgbString)")
+                return true
+            }
+        case .timestamp:
+            if let converted = ClipboardIntelligence.convertTimestamp(item.content) {
+                copyToClipboard(converted, label: "Copied converted date")
+                return true
+            }
+        case .jwt:
+            if let decoded = ClipboardIntelligence.decodeJWT(item.content) {
+                copyToClipboard(decoded.payloadJSON, label: "Copied JWT payload")
+                return true
+            }
+        default:
+            break
+        }
+        return false
+    }
+
+    private func bumpCopyCount(_ id: UUID) {
+        if let idx = items.firstIndex(where: { $0.id == id }) {
+            items[idx].copyCount = (items[idx].copyCount ?? 0) + 1
+            storage.saveHistory(items)
+        }
+    }
+
+    private func markRecentlyCopied(_ id: UUID) {
+        recentlyCopiedItemID = id
+        Task {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if self.recentlyCopiedItemID == id {
+                self.recentlyCopiedItemID = nil
+            }
+        }
+    }
+
+    public func togglePin(_ item: ClipboardItem) {
+        guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        withAnimation(NotchVaultMotion.crisp) {
+            items[idx].isPinned.toggle()
+        }
+        storage.saveHistory(items)
+        showToast(items[idx].isPinned ? "Pinned item" : "Unpinned item")
+    }
+
+    public func updateItemKind(_ item: ClipboardItem, to kind: ContentKind) {
+        guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[idx].kind = kind
+        storage.saveHistory(items)
+        showToast("Changed type to \(kind.rawValue)")
+    }
+
+    public func updateSnippet(_ item: ClipboardItem, title: String, content: String) {
+        guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[idx].snippetTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        items[idx].content = content
+        items[idx].characterCount = content.count
+        items[idx].isSnippet = true
+        items[idx].isPinned = true
+        storage.saveHistory(items)
+        showToast("Updated snippet")
+    }
+
+    public func deleteItem(_ item: ClipboardItem) {
+        guard !deletingItemIDs.contains(item.id),
+              items.contains(where: { $0.id == item.id }) else { return }
+
+        let performRemoval: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            let nextSelectedID = self.nextSelectionAfterDeleting(item)
+            if let img = item.imageFileName {
+                self.imageCache.removeValue(forKey: img)
+                self.storage.deleteImage(fileName: img)
+            }
+            withAnimation(self.settings.reduceMotionOverride ? .easeOut(duration: 0.14) : NotchVaultMotion.vanishCollapse) {
+                self.deletingItemIDs.remove(item.id)
+                self.items.removeAll { $0.id == item.id }
+                if self.selectedItemID == item.id {
+                    self.selectedItemID = nextSelectedID
+                }
+            }
+            self.storage.saveHistory(self.items)
+            self.showToast("Deleted item")
+            if item.imageFileName != nil {
+                self.refreshStorageUsage()
+            }
+        }
+
+        if settings.reduceMotionOverride {
+            SoundEffectsManager.shared.playDelete(settings: settings)
+            performRemoval()
+            return
+        }
+
+        SoundEffectsManager.shared.playDelete(settings: settings)
+        withAnimation(NotchVaultMotion.vanish) {
+            _ = deletingItemIDs.insert(item.id)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 780_000_000)
+            performRemoval()
+        }
+    }
+
+    private func nextSelectionAfterDeleting(_ item: ClipboardItem) -> UUID? {
+        let pool = item.isVaultSecret ? workspaceVaultItems : filteredItems
+        guard let idx = pool.firstIndex(where: { $0.id == item.id }) else {
+            return pool.first(where: { $0.id != item.id })?.id
+        }
+        if idx + 1 < pool.count {
+            return pool[idx + 1].id
+        }
+        if idx - 1 >= 0 {
+            return pool[idx - 1].id
+        }
+        return nil
+    }
+
+    public func deleteItems(_ targets: [ClipboardItem]) {
+        let validIDs = Set(targets.map(\.id)).subtracting(deletingItemIDs)
+        let matching = items.filter { validIDs.contains($0.id) }
+        guard !matching.isEmpty else { return }
+
+        let performRemoval: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            let removeIDs = Set(matching.map(\.id))
+            var removedImage = false
+            for item in matching {
+                if let img = item.imageFileName {
+                    self.imageCache.removeValue(forKey: img)
+                    self.storage.deleteImage(fileName: img)
+                    removedImage = true
+                }
+            }
+            withAnimation(self.settings.reduceMotionOverride ? .easeOut(duration: 0.14) : NotchVaultMotion.vanishCollapse) {
+                self.deletingItemIDs.subtract(removeIDs)
+                self.items.removeAll { removeIDs.contains($0.id) }
+                if let current = self.selectedItemID, removeIDs.contains(current) {
+                    self.selectedItemID = self.workspaceItems.first?.id
+                }
+            }
+            self.storage.saveHistory(self.items)
+            self.showToast(matching.count == 1 ? "Deleted item" : "Deleted \(matching.count) items")
+            if removedImage {
+                self.refreshStorageUsage()
+            }
+        }
+
+        SoundEffectsManager.shared.playDelete(settings: settings)
+        if settings.reduceMotionOverride {
+            performRemoval()
+            return
+        }
+
+        withAnimation(NotchVaultMotion.vanish) {
+            deletingItemIDs.formUnion(matching.map(\.id))
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 780_000_000)
+            performRemoval()
+        }
+    }
+
+    public func reportError(_ message: String) {
+        withAnimation(NotchVaultMotion.crisp) {
+            lastError = message
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_600_000_000)
+            if self.lastError == message {
+                withAnimation(NotchVaultMotion.crisp) {
+                    self.lastError = nil
+                }
+            }
+        }
+    }
+
+    public func clearAllHistory(keepPinned: Bool = true) {
+        let toRemove = keepPinned ? items.filter { !$0.isPinned } : items
+        let removeIDs = Set(toRemove.map(\.id))
+        guard !removeIDs.isEmpty else { return }
+
+        let performClear: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            for item in toRemove {
+                if let img = item.imageFileName {
+                    self.imageCache.removeValue(forKey: img)
+                    self.storage.deleteImage(fileName: img)
+                }
+            }
+            withAnimation(self.settings.reduceMotionOverride ? .easeOut(duration: 0.14) : NotchVaultMotion.vanishCollapse) {
+                self.deletingItemIDs.subtract(removeIDs)
+                self.items.removeAll { removeIDs.contains($0.id) }
+                self.selectedItemID = self.items.first?.id
+            }
+            self.storage.saveHistory(self.items)
+            self.showToast(keepPinned ? "Cleared unpinned history" : "Cleared all history")
+            self.refreshStorageUsage()
+        }
+
+        if settings.reduceMotionOverride {
+            performClear()
+            return
+        }
+
+        withAnimation(NotchVaultMotion.vanish) {
+            deletingItemIDs.formUnion(removeIDs)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 780_000_000)
+            performClear()
+        }
+    }
+
+    public func saveSnippet(title: String, content: String, collectionID: UUID? = nil) {
+        let detected = ClipboardIntelligence.detect(content)
+        let item = ClipboardItem(
+            content: content,
+            kind: detected.kind,
+            language: detected.language,
+            sourceApp: "NotchVault",
+            isPinned: true,
+            collectionID: collectionID,
+            isSnippet: true,
+            snippetTitle: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : title
+        )
+        insertItem(item)
+        showToast("Saved snippet")
+    }
+
+    // MARK: - Collections
+    public func deleteCollection(_ collection: ClipboardCollection) {
+        withAnimation(NotchVaultMotion.crisp) {
+            collections.removeAll { $0.id == collection.id }
+            for i in items.indices where items[i].collectionID == collection.id {
+                items[i].collectionID = nil
+            }
+        }
+        storage.saveCollections(collections)
+        storage.saveHistory(items)
+        showToast("Deleted collection")
+    }
+
+    public func assignItem(_ item: ClipboardItem, to collectionID: UUID?) {
+        guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[idx].collectionID = collectionID
+        storage.saveHistory(items)
+        if let cid = collectionID, let col = collections.first(where: { $0.id == cid }) {
+            showToast("Added to \(col.name)")
+        } else {
+            showToast("Removed from collection")
+        }
+    }
+
+    // MARK: - Settings & Export
+    public func updateSettings(_ block: (inout AppSettings) -> Void) {
+        let oldQuick = settings.quickPopupShortcut
+        let oldWorkspace = settings.workspaceShortcut
+        block(&settings)
+        settings.quickPopupShortcutDisplay = settings.quickPopupShortcut.displayString
+        settings.workspaceShortcutDisplay = settings.workspaceShortcut.displayString
+        storage.saveSettings(settings)
+        if oldQuick != settings.quickPopupShortcut || oldWorkspace != settings.workspaceShortcut {
+            onShortcutsChanged?(settings.quickPopupShortcut, settings.workspaceShortcut)
+        }
+    }
+
+    public func toggleMonitoring() {
+        updateSettings { $0.isMonitoringPaused.toggle() }
+        showToast(settings.isMonitoringPaused ? "Monitoring paused" : "Monitoring resumed")
+    }
+
+    public func addExcludedBundleID(_ bundleID: String) {
+        let cleaned = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, !settings.excludedBundleIDs.contains(cleaned) else { return }
+        updateSettings { $0.excludedBundleIDs.append(cleaned) }
+        showToast("Excluded \(cleaned)")
+    }
+
+    public func removeExcludedBundleID(_ bundleID: String) {
+        updateSettings { $0.excludedBundleIDs.removeAll { $0 == bundleID } }
+    }
+
+    public func exportHistory() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "notchvault-history.json"
+        if panel.runModal() == .OK, let url = panel.url {
+            guard let data = storage.exportHistoryJSON(items) else {
+                reportError("Could not encode clipboard history for export")
+                return
+            }
+            do {
+                try data.write(to: url, options: .atomic)
+                showToast("Exported \(items.count) items")
+            } catch {
+                reportError("Export failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    public func moveSelection(delta: Int, in list: [ClipboardItem]? = nil) {
+        let active = list ?? filteredItems
+        guard !active.isEmpty else { return }
+        if let current = selectedItemID, let idx = active.firstIndex(where: { $0.id == current }) {
+            let next = max(0, min(active.count - 1, idx + delta))
+            selectedItemID = active[next].id
+        } else {
+            selectedItemID = active.first?.id
+        }
+    }
+
+    private func applyRetentionAndLimit() {
+        let pinned = items.filter(\.isPinned)
+        var unpinned = items.filter { !$0.isPinned }
+        if settings.retentionDays > 0 {
+            let cutoff = Calendar.current.date(byAdding: .day, value: -settings.retentionDays, to: Date()) ?? .distantPast
+            unpinned = unpinned.filter { $0.timestamp >= cutoff }
+        }
+        if settings.historyLimit > 0, unpinned.count > settings.historyLimit {
+            unpinned = Array(unpinned.prefix(settings.historyLimit))
+        }
+        items = (pinned + unpinned).sorted { $0.timestamp > $1.timestamp }
+    }
+
+    public func showToast(_ message: String) {
+        withAnimation(NotchVaultMotion.crisp) {
+            toastMessage = message
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            if self.toastMessage == message {
+                withAnimation(NotchVaultMotion.crisp) {
+                    self.toastMessage = nil
+                }
+            }
+        }
+    }
+
+    private static func seedDemoItems() -> [ClipboardItem] {
+        [
+            ClipboardItem(
+                content: "{\n  \"project\": \"NotchVault\",\n  \"version\": \"1.0.0\",\n  \"design\": \"Liquid Glass\",\n  \"features\": [\"notch\", \"vault\", \"files\", \"images\", \"jwt\", \"sql\"],\n  \"localFirst\": true\n}",
+                kind: .json,
+                language: "json",
+                timestamp: Date().addingTimeInterval(-35),
+                sourceApp: "VS Code",
+                isPinned: true,
+                copyCount: 4
+            ),
+            ClipboardItem(
+                content: "SELECT id, email, plan, created_at FROM users WHERE status = 'active' ORDER BY created_at DESC LIMIT 20;",
+                kind: .sql,
+                language: "sql",
+                timestamp: Date().addingTimeInterval(-190),
+                sourceApp: "DataGrip",
+                copyCount: 2
+            ),
+            ClipboardItem(
+                content: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkZXZfOTk4MSIsIm5hbWUiOiJTdW5ueSIsInJvbGUiOiJhcmNoaXRlY3QiLCJpYXQiOjE3MzUxMDAwMDAsImV4cCI6MTg5MzQ1NjAwMH0.signature_placeholder_notchvault",
+                kind: .jwt,
+                language: "json",
+                timestamp: Date().addingTimeInterval(-420),
+                sourceApp: "Postman"
+            ),
+            ClipboardItem(
+                content: "https://developer.apple.com/documentation/swiftui/view/rotation3deffect(_:axis:anchor:anchorz:perspective:)?utm_source=notchvault&tab=overview",
+                kind: .url,
+                timestamp: Date().addingTimeInterval(-880),
+                sourceApp: "Safari"
+            ),
+            ClipboardItem(
+                content: "#0A84FF",
+                kind: .hexColor,
+                timestamp: Date().addingTimeInterval(-1350),
+                sourceApp: "Figma"
+            ),
+            ClipboardItem(
+                content: "git rebase -i HEAD~5 && git push --force-with-lease",
+                kind: .shell,
+                language: "bash",
+                timestamp: Date().addingTimeInterval(-2100),
+                sourceApp: "Terminal",
+                isPinned: true,
+                isSnippet: true,
+                snippetTitle: "Safe Force Push after Rebase",
+                copyCount: 7
+            ),
+            ClipboardItem(
+                content: "struct LiquidCard<Content: View>: View {\n    var body: some View {\n        content.glassEffect(.regular.interactive())\n    }\n}",
+                kind: .code,
+                language: "swift",
+                timestamp: Date().addingTimeInterval(-2900),
+                sourceApp: "Xcode"
+            ),
+            ClipboardItem(
+                content: "1735100000",
+                kind: .timestamp,
+                timestamp: Date().addingTimeInterval(-3600),
+                sourceApp: "iTerm2"
+            )
+        ]
+    }
+}

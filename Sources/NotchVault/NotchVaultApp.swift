@@ -1,0 +1,909 @@
+import AppKit
+import Combine
+import SwiftUI
+import NotchVaultCore
+
+@main
+struct NotchVaultMain {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+}
+
+/// Custom NSHostingView that passes mouse clicks straight through transparent areas
+/// below the collapsed notch pill so apps underneath remain 100% clickable.
+final class PassThroughNotchHostingView<Content: View>: NSHostingView<Content> {
+    var activeRectInViewTopCenter: CGSize = CGSize(width: 280, height: 32)
+
+    /// Computes the active notch rect anchored at the TOP-CENTER edge,
+    /// correctly handling both flipped (`isFlipped == true`) and unflipped coordinate spaces.
+    var activeNotchRect: NSRect {
+        let activeW = min(bounds.width, activeRectInViewTopCenter.width)
+        let activeH = min(bounds.height, activeRectInViewTopCenter.height)
+        let minX = (bounds.width - activeW) / 2.0
+        let minY = isFlipped ? 0 : (bounds.height - activeH)
+        return NSRect(x: minX, y: minY, width: activeW, height: activeH)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if isPreviewingSize {
+            return nil
+        }
+        let local = convert(point, from: superview)
+        return activeNotchRect.contains(local) ? super.hitTest(point) : nil
+    }
+    var isPreviewingSize: Bool = false
+}
+
+/// Floating NSPanel that accepts keyboard input (e.g. Quick Search TextField)
+/// WITHOUT activating the entire app or pulling the Workspace window forward.
+final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Nonisolated helpers so Swift 6 does not insert `@MainActor` executor trap assertions
+/// into AppKit `NSEvent` / `GlobalObserverHandler` blocks.
+private enum EventMonitorHelper {
+    static func addGlobalClickMonitor(_ handler: @escaping @Sendable (NSPoint) -> Void) -> Any? {
+        NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
+            let point = NSEvent.mouseLocation
+            DispatchQueue.main.async {
+                handler(point)
+            }
+        }
+    }
+
+    static func addLocalClickMonitor(_ handler: @escaping @Sendable (NSPoint) -> Void) -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            let point = NSEvent.mouseLocation
+            DispatchQueue.main.async {
+                handler(point)
+            }
+            return event
+        }
+    }
+
+    static func addLocalKeyDownMonitor(_ handler: @escaping @MainActor (UInt16) -> Bool) -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let keyCode = event.keyCode
+            guard keyCode == 53, Thread.isMainThread else { return event }
+            let handled = MainActor.assumeIsolated { handler(keyCode) }
+            return handled ? nil : event
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    private let store = ClipboardStore()
+    private let shortcuts = GlobalShortcutManager()
+    private var cancellables = Set<AnyCancellable>()
+    private var workspaceWindow: NSWindow?
+    private var notchPanel: NSPanel?
+    private var notchHostingView: PassThroughNotchHostingView<NotchPanelView>?
+    private var quickPopupPanel: KeyablePanel?
+    private var statusItem: NSStatusItem?
+
+    private var globalClickMonitor: Any?
+    private var localClickMonitor: Any?
+    private var localKeyMonitor: Any?
+    private var defaultNotificationObservers: [NSObjectProtocol] = []
+    private var workspaceNotificationObservers: [NSObjectProtocol] = []
+    private var titlebarAligner: TitlebarSeparatorAligner?
+    private var wakeRefreshTask: Task<Void, Never>?
+    private var lastNotchGeometry: NotchGeometry?
+    private var lastQuickPopupOpenDate: Date = .distantPast
+
+    private let panelWidth: CGFloat = 720
+    private let panelHeight: CGFloat = 580
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Apply the new NotchVault icon to the Dock, App Switcher, dialogs, and About panel
+        if let appIcon = NotchVaultAppIcon.nsImage {
+            NSApp.applicationIconImage = appIcon
+        }
+        // Launch silently in the MacBook notch & menu bar — only open Workspace when asked
+        NSApp.setActivationPolicy(.accessory)
+        setupMenuBar()
+        setupNotchPanel()
+        setupWorkspaceWindow()
+        setupGlobalShortcuts()
+        setupOutsideClickMonitors()
+        observeSettingsAndScreens()
+
+        if !store.settings.hasCompletedOnboarding {
+            openWorkspace()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            openWorkspace()
+        }
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        wakeRefreshTask?.cancel()
+        wakeRefreshTask = nil
+        titlebarAligner?.invalidate()
+        titlebarAligner = nil
+        store.stopMonitoring()
+        store.onShortcutsChanged = nil
+        shortcuts.unregisterAll()
+        if let m = globalClickMonitor { NSEvent.removeMonitor(m) }
+        if let m = localClickMonitor { NSEvent.removeMonitor(m) }
+        if let m = localKeyMonitor { NSEvent.removeMonitor(m) }
+        for token in defaultNotificationObservers {
+            NotificationCenter.default.removeObserver(token)
+        }
+        defaultNotificationObservers.removeAll()
+        for token in workspaceNotificationObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(token)
+        }
+        workspaceNotificationObservers.removeAll()
+    }
+
+    private func setupOutsideClickMonitors() {
+        let handleOutsideClick: @Sendable (NSPoint) -> Void = { [weak self] screenPoint in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if self.store.isNotchExpanded, let panel = self.notchPanel, let hosting = self.notchHostingView {
+                        let windowPoint = panel.convertPoint(fromScreen: screenPoint)
+                        let viewPoint = hosting.convert(windowPoint, from: nil)
+                        if !hosting.activeNotchRect.contains(viewPoint) && !self.store.isPreviewingNotchSize {
+                            withAnimation(NotchVaultMotion.notchMorph) {
+                                self.store.isNotchExpanded = false
+                            }
+                        }
+                    }
+                    if let popup = self.quickPopupPanel, popup.isVisible {
+                        if Date().timeIntervalSince(self.lastQuickPopupOpenDate) > 0.30,
+                           !popup.frame.contains(screenPoint) {
+                            popup.orderOut(nil)
+                        }
+                    }
+                }
+            }
+        }
+
+        globalClickMonitor = EventMonitorHelper.addGlobalClickMonitor(handleOutsideClick)
+        localClickMonitor = EventMonitorHelper.addLocalClickMonitor(handleOutsideClick)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.orderOut(nil)
+        // Return to accessory mode so notch & Quick Search never pull up an app window
+        NSApp.setActivationPolicy(.accessory)
+        return false
+    }
+
+    // MARK: - Menu Bar
+    private func setupMenuBar() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        updateMenuBarIcon()
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        statusItem?.menu = menu
+    }
+
+    private func updateMenuBarIcon() {
+        guard let button = statusItem?.button else { return }
+        if let customIcon = NotchVaultAppIcon.menuBarImage(size: 18) {
+            button.image = customIcon
+        } else {
+            let symbol = store.settings.isMonitoringPaused ? "doc.on.clipboard" : "doc.on.clipboard.fill"
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "NotchVault")
+        }
+        button.appearsDisabled = store.settings.isMonitoringPaused
+        button.toolTip = store.settings.isMonitoringPaused ? "NotchVault (Paused)" : "NotchVault"
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let regularCount = store.items.filter { !$0.isVaultSecret }.count
+        let vaultCount = store.items.filter(\.isVaultSecret).count
+        let statusText = store.settings.isMonitoringPaused
+            ? "Paused · \(regularCount) clips"
+            : (vaultCount > 0 ? "Monitoring · \(regularCount) clips · \(vaultCount) vaulted" : "Monitoring · \(regularCount) clips")
+
+        // Header status line
+        let header = NSMenuItem(title: statusText, action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        menu.addItem(.separator())
+
+        // Primary actions with real native right-aligned shortcuts
+        let quickItem = makeMenuItem(
+            title: "Quick Search",
+            symbol: "magnifyingglass",
+            action: #selector(toggleQuickPopup),
+            keyEquivalent: "v",
+            modifiers: [.command, .shift]
+        )
+        menu.addItem(quickItem)
+
+        let workspaceItem = makeMenuItem(
+            title: "Open Workspace",
+            symbol: "macwindow",
+            action: #selector(openWorkspace),
+            keyEquivalent: " ",
+            modifiers: [.command, .shift]
+        )
+        menu.addItem(workspaceItem)
+
+        // Recent quick-copy list (top 5 non-vault clips)
+        let recent = Array(store.items.filter { !$0.isVaultSecret }.prefix(5))
+        if !recent.isEmpty {
+            menu.addItem(.separator())
+            let recentHeader = NSMenuItem(title: "Recent Clips", action: nil, keyEquivalent: "")
+            recentHeader.isEnabled = false
+            menu.addItem(recentHeader)
+
+            for clip in recent {
+                let raw = clip.displayTitle
+                let shortTitle = raw.count > 34 ? String(raw.prefix(34)) + "…" : raw
+                let row = makeMenuItem(
+                    title: shortTitle,
+                    symbol: clip.kind.systemImage,
+                    action: #selector(copyRecentFromMenu(_:))
+                )
+                row.representedObject = clip.id.uuidString
+                menu.addItem(row)
+            }
+        }
+
+        menu.addItem(.separator())
+
+        // Live toggles
+        let monitoringItem = makeMenuItem(
+            title: store.settings.isMonitoringPaused ? "Resume Monitoring" : "Pause Monitoring",
+            symbol: store.settings.isMonitoringPaused ? "play.circle" : "pause.circle",
+            action: #selector(toggleMonitoring)
+        )
+        menu.addItem(monitoringItem)
+
+        let notchItem = makeMenuItem(
+            title: "Notch Shelf",
+            symbol: "macbook.gen2",
+            action: #selector(toggleNotch)
+        )
+        notchItem.state = store.settings.showNotchPill ? .on : .off
+        menu.addItem(notchItem)
+
+        // Clean Appearance submenu with live checkmarks
+        let appearanceSubmenu = NSMenu()
+        for mode in AppearanceMode.allCases {
+            let modeItem = makeMenuItem(
+                title: mode.rawValue,
+                symbol: mode.systemImage,
+                action: #selector(selectAppearanceFromMenu(_:))
+            )
+            modeItem.representedObject = mode.rawValue
+            modeItem.state = store.settings.appearanceMode == mode ? .on : .off
+            appearanceSubmenu.addItem(modeItem)
+        }
+        let appearanceRoot = makeMenuItem(title: "Appearance", symbol: "circle.lefthalf.filled", action: nil)
+        appearanceRoot.submenu = appearanceSubmenu
+        menu.addItem(appearanceRoot)
+
+        menu.addItem(.separator())
+
+        let aboutItem = makeMenuItem(
+            title: "About NotchVault",
+            symbol: "info.circle",
+            action: #selector(openAboutFromMenu)
+        )
+        menu.addItem(aboutItem)
+
+        let settingsItem = makeMenuItem(
+            title: "Settings…",
+            symbol: "gearshape",
+            action: #selector(openSettingsFromMenu),
+            keyEquivalent: ",",
+            modifiers: [.command]
+        )
+        menu.addItem(settingsItem)
+
+        let quitItem = makeMenuItem(
+            title: "Quit NotchVault",
+            symbol: "power",
+            action: #selector(quitApp),
+            keyEquivalent: "q",
+            modifiers: [.command]
+        )
+        menu.addItem(quitItem)
+    }
+
+    private func makeMenuItem(
+        title: String,
+        symbol: String,
+        action: Selector?,
+        keyEquivalent: String = "",
+        modifiers: NSEvent.ModifierFlags = []
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
+        item.target = self
+        if !keyEquivalent.isEmpty {
+            item.keyEquivalentModifierMask = modifiers
+        }
+        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
+            img.isTemplate = true
+            item.image = img
+        }
+        return item
+    }
+
+    // MARK: - Floating Pass-Through Notch Panel
+    private func preferredNotchScreen() -> NSScreen? {
+        NSScreen.main ?? NSScreen.screens.first
+    }
+
+    private func setupNotchPanel() {
+        let geometry = NotchGeometry.detect(for: preferredNotchScreen())
+        lastNotchGeometry = geometry
+        let hosting = PassThroughNotchHostingView(
+            rootView: NotchPanelView(
+                store: store,
+                geometry: geometry,
+                onOpenWorkspace: { [weak self] in self?.openWorkspace() },
+                onOpenQuickPopup: { [weak self] in self?.toggleQuickPopup() },
+                onActiveRectChanged: { [weak self] rect in
+                    self?.notchHostingView?.activeRectInViewTopCenter = rect.size
+                }
+            )
+        )
+        hosting.activeRectInViewTopCenter = CGSize(width: geometry.notchWidth + 96, height: geometry.notchHeight)
+
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        panel.sharingType = currentSharingType
+        panel.contentView = hosting
+
+        self.notchPanel = panel
+        self.notchHostingView = hosting
+        repositionNotchPanel()
+
+        if store.settings.showNotchPill {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    private func repositionNotchPanel() {
+        guard let panel = notchPanel, let screen = preferredNotchScreen() else { return }
+        let frame = screen.frame
+        let x = frame.midX - (panelWidth / 2)
+        // Flush with the exact top edge of the physical MacBook screen (0pt gap)
+        let y = frame.maxY - panelHeight
+        let origin = NSPoint(x: x, y: y)
+        if panel.frame.origin != origin {
+            panel.setFrameOrigin(origin)
+        }
+    }
+
+    private func refreshNotchPanel(ensureFront: Bool = false) {
+        guard let panel = notchPanel, let screen = preferredNotchScreen() else { return }
+        let updated = NotchGeometry.detect(for: screen)
+        if updated != lastNotchGeometry {
+            lastNotchGeometry = updated
+            notchHostingView?.rootView = NotchPanelView(
+                store: store,
+                geometry: updated,
+                onOpenWorkspace: { [weak self] in self?.openWorkspace() },
+                onOpenQuickPopup: { [weak self] in self?.toggleQuickPopup() },
+                onActiveRectChanged: { [weak self] rect in
+                    self?.notchHostingView?.activeRectInViewTopCenter = rect.size
+                }
+            )
+            if !store.isNotchExpanded {
+                notchHostingView?.activeRectInViewTopCenter = CGSize(
+                    width: updated.notchWidth + 96,
+                    height: updated.notchHeight
+                )
+            }
+        }
+        repositionNotchPanel()
+        if store.settings.showNotchPill && (ensureFront || !panel.isVisible) {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    // MARK: - Native macOS Workspace Window
+    private func setupWorkspaceWindow() {
+        let controller = NSHostingController(rootView: WorkspaceView(store: store))
+        let window = NSWindow(contentViewController: controller)
+        window.setContentSize(NSSize(width: 1120, height: 700))
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.title = "NotchVault"
+        window.toolbarStyle = .unified
+        window.titlebarSeparatorStyle = .line
+        window.delegate = self
+        window.sharingType = currentSharingType
+        window.center()
+        self.workspaceWindow = window
+        self.titlebarAligner = TitlebarSeparatorAligner(window: window)
+    }
+
+    // MARK: - Global Carbon Hotkeys
+    private func setupGlobalShortcuts() {
+        store.onShortcutsChanged = { [weak self] quick, workspace in
+            self?.applyGlobalShortcuts(quickPopup: quick, workspace: workspace)
+        }
+        applyGlobalShortcuts(
+            quickPopup: store.settings.quickPopupShortcut,
+            workspace: store.settings.workspaceShortcut
+        )
+
+        // Also keep a local monitor for Esc closing the Quick Popup when focused
+        localKeyMonitor = EventMonitorHelper.addLocalKeyDownMonitor { [weak self] keyCode in
+            guard let self else { return false }
+            if keyCode == 53, let popup = self.quickPopupPanel, popup.isVisible {
+                popup.orderOut(nil)
+                return true
+            }
+            return false
+        }
+    }
+
+    private func applyGlobalShortcuts(quickPopup: ShortcutBinding, workspace: ShortcutBinding) {
+        let result = shortcuts.registerShortcuts(
+            quickPopup: quickPopup,
+            workspace: workspace,
+            onQuickPopup: { [weak self] in self?.toggleQuickPopup() },
+            onWorkspace: { [weak self] in self?.openWorkspace() }
+        )
+
+        if !result.quickOK && !result.workspaceOK {
+            if workspace.conflicts(with: quickPopup) {
+                store.reportError("Could not register Quick Search (\(quickPopup.displayString)), and Workspace duplicates it.")
+            } else {
+                store.reportError("Could not register Quick Search (\(quickPopup.displayString)) or Workspace (\(workspace.displayString)). They may already be in use.")
+            }
+        } else if !result.quickOK {
+            store.reportError("Could not register Quick Search shortcut (\(quickPopup.displayString)). It may already be in use.")
+        } else if !result.workspaceOK {
+            if workspace.conflicts(with: quickPopup) {
+                store.reportError("Workspace shortcut (\(workspace.displayString)) conflicts with Quick Search shortcut.")
+            } else {
+                store.reportError("Could not register Workspace shortcut (\(workspace.displayString)). It may already be in use.")
+            }
+        }
+    }
+
+    private func observeSettingsAndScreens() {
+        applyAppearance(store.settings.appearanceMode)
+        applyScreenSharingProtection(store.settings.hideFromScreenSharing)
+
+        store.$isPreviewingNotchSize
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] previewing in
+                self?.notchHostingView?.isPreviewingSize = previewing
+            }
+            .store(in: &cancellables)
+
+        store.$settings
+            .map(\.isMonitoringPaused)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateMenuBarIcon()
+            }
+            .store(in: &cancellables)
+
+        store.$settings
+            .map(\.appearanceMode)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] mode in
+                self?.applyAppearance(mode)
+            }
+            .store(in: &cancellables)
+
+        store.$settings
+            .map(\.hideFromScreenSharing)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] hide in
+                self?.applyScreenSharingProtection(hide)
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.applyScreenSharingProtection(self.store.settings.hideFromScreenSharing)
+                }
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.applyScreenSharingProtection(self.store.settings.hideFromScreenSharing)
+            }
+            .store(in: &cancellables)
+
+        store.$settings
+            .map(\.showNotchPill)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] show in
+                guard let self, let panel = self.notchPanel else { return }
+                if show {
+                    self.refreshNotchPanel(ensureFront: true)
+                } else {
+                    panel.orderOut(nil)
+                }
+            }
+            .store(in: &cancellables)
+
+        let screenToken = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshNotchPanel()
+            }
+        }
+        defaultNotificationObservers.append(screenToken)
+
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+
+        let wakeToken = workspaceCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.store.startMonitoring()
+                self.refreshNotchPanel(ensureFront: true)
+                self.wakeRefreshTask?.cancel()
+                self.wakeRefreshTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled else { return }
+                    self?.refreshNotchPanel(ensureFront: true)
+                }
+            }
+        }
+        workspaceNotificationObservers.append(wakeToken)
+
+        let sessionToken = workspaceCenter.addObserver(
+            forName: NSWorkspace.sessionDidBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.store.startMonitoring()
+                self.refreshNotchPanel(ensureFront: true)
+            }
+        }
+        workspaceNotificationObservers.append(sessionToken)
+
+        let spaceToken = workspaceCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshNotchPanel()
+            }
+        }
+        workspaceNotificationObservers.append(spaceToken)
+    }
+
+    // MARK: - Actions
+    @objc func openWorkspace() {
+        NSApp.setActivationPolicy(.regular)
+        workspaceWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        titlebarAligner?.scheduleSync()
+    }
+
+    @objc func toggleQuickPopup() {
+        if let panel = quickPopupPanel, panel.isVisible {
+            panel.orderOut(nil)
+            return
+        }
+        if quickPopupPanel == nil {
+            let hosting = NSHostingView(
+                rootView: QuickPopupView(store: store) { [weak self] in
+                    self?.quickPopupPanel?.orderOut(nil)
+                }
+            )
+            let panel = KeyablePanel(
+                contentRect: NSRect(x: 0, y: 0, width: QuickPopupView.popupWidth, height: QuickPopupView.popupHeight),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+            panel.hidesOnDeactivate = false
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.sharingType = currentSharingType
+            panel.contentView = hosting
+            self.quickPopupPanel = panel
+        }
+        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        if let screen = targetScreen {
+            let f = screen.visibleFrame
+            quickPopupPanel?.setFrameOrigin(NSPoint(
+                x: f.midX - (QuickPopupView.popupWidth / 2),
+                y: f.midY - (QuickPopupView.popupHeight / 2) + 40
+            ))
+        }
+        // Record open timestamp so the opening click in Notch / Menu Bar can't immediately dismiss the panel
+        lastQuickPopupOpenDate = Date()
+        store.selectedItemID = store.filteredItems.first?.id
+        // Raise & focus only the Quick Popup panel — never activate the full Workspace window
+        quickPopupPanel?.orderFrontRegardless()
+        quickPopupPanel?.makeKey()
+    }
+
+    @objc func toggleMonitoring() {
+        store.toggleMonitoring()
+    }
+
+    private var currentSharingType: NSWindow.SharingType {
+        store.settings.hideFromScreenSharing ? .none : .readOnly
+    }
+
+    private func applyScreenSharingProtection(_ hide: Bool) {
+        let sharingType: NSWindow.SharingType = hide ? .none : .readOnly
+        var visited = Set<ObjectIdentifier>()
+        for window in [workspaceWindow, notchPanel, quickPopupPanel].compactMap({ $0 }) {
+            applySharingType(sharingType, recursivelyTo: window, visited: &visited)
+        }
+    }
+
+    private func applySharingType(
+        _ sharingType: NSWindow.SharingType,
+        recursivelyTo window: NSWindow,
+        visited: inout Set<ObjectIdentifier>
+    ) {
+        let id = ObjectIdentifier(window)
+        guard visited.insert(id).inserted else { return }
+        if window.sharingType != sharingType {
+            window.sharingType = sharingType
+        }
+        for sheet in window.sheets {
+            applySharingType(sharingType, recursivelyTo: sheet, visited: &visited)
+        }
+        for child in window.childWindows ?? [] {
+            applySharingType(sharingType, recursivelyTo: child, visited: &visited)
+        }
+    }
+
+    private func applyAppearance(_ mode: AppearanceMode) {
+        switch mode {
+        case .system:
+            NSApp.appearance = nil
+        case .light:
+            NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark:
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    @objc func selectAppearanceFromMenu(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let mode = AppearanceMode(rawValue: raw) {
+            store.updateSettings { $0.appearanceMode = mode }
+        }
+    }
+
+    @objc func copyRecentFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let id = UUID(uuidString: raw),
+              let item = store.items.first(where: { $0.id == id }) else { return }
+        store.copyItem(item)
+    }
+
+    @objc func openAboutFromMenu() {
+        store.requestedAboutNavigation = true
+        openWorkspace()
+    }
+
+    @objc func openSettingsFromMenu() {
+        store.requestedSettingsNavigation = true
+        openWorkspace()
+    }
+
+    @objc func toggleNotch() {
+        store.updateSettings { $0.showNotchPill.toggle() }
+    }
+
+    @objc func quitApp() {
+        NSApp.terminate(nil)
+    }
+}
+
+/// Compensates for a macOS 27.4 AppKit alignment bug where the detail column's
+/// `NSTitlebarBackgroundView` extends ~2–3 pt past the `NSSplitView` vertical divider
+/// into the sidebar column. Clips only the overhang using a non-invasive `CALayer` mask.
+@MainActor
+private final class TitlebarSeparatorAligner {
+    private weak var window: NSWindow?
+    private weak var observedTitlebarBG: NSView?
+    private var observedViewIDs = Set<ObjectIdentifier>()
+    private var windowObservers: [NSObjectProtocol] = []
+    private var viewObservers: [NSObjectProtocol] = []
+    private let maskLayer = CALayer()
+    private var lastTrim: CGFloat = -1
+    private var lastSize: CGSize = .zero
+    private var syncScheduled = false
+
+    init(window: NSWindow) {
+        self.window = window
+        maskLayer.backgroundColor = NSColor.black.cgColor
+
+        let center = NotificationCenter.default
+        let names: [NSNotification.Name] = [
+            NSWindow.didResizeNotification,
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didResignKeyNotification,
+            NSWindow.didBecomeMainNotification,
+            NSWindow.didResignMainNotification
+        ]
+        for name in names {
+            let token = center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.align()
+                }
+            }
+            windowObservers.append(token)
+        }
+        scheduleSync()
+    }
+
+    func scheduleSync() {
+        guard !syncScheduled else { return }
+        syncScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.syncScheduled = false
+            self?.align()
+        }
+    }
+
+    func align() {
+        guard let window, let themeFrame = window.contentView?.superview, let contentView = window.contentView else {
+            return
+        }
+        guard let splitView = findPrimarySplitView(in: contentView) else { return }
+        let wrappers = splitView.subviews.filter { String(describing: type(of: $0)).contains("_NSSplitViewItemViewWrapper") }
+        guard wrappers.count >= 2 else { return }
+
+        let sorted = wrappers.sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+        let sidebarWrapper = sorted[0]
+        let detailWrapper = sorted[sorted.count - 1]
+
+        let titlebarBGs = findViews(in: themeFrame) { String(describing: type(of: $0)) == "NSTitlebarBackgroundView" && !$0.isHidden }
+        guard let detailBG = titlebarBGs.max(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }) else {
+            return
+        }
+
+        // Observe frame changes on the split view, column wrappers, and detail titlebar background
+        // so dragging the sidebar divider or toggling sidebar keeps alignment locked live.
+        observeViewIfNeeded(splitView)
+        observeViewIfNeeded(sidebarWrapper)
+        observeViewIfNeeded(detailWrapper)
+        observeViewIfNeeded(detailBG)
+        observedTitlebarBG = detailBG
+
+        let sidebarRect = sidebarWrapper.convert(sidebarWrapper.bounds, to: nil)
+        let detailRect = detailWrapper.convert(detailWrapper.bounds, to: nil)
+        let bgRect = detailBG.convert(detailBG.bounds, to: nil)
+
+        let sidebarVisible = !sidebarWrapper.isHiddenOrHasHiddenAncestor && sidebarRect.width > 1 && detailRect.minX > sidebarRect.maxX - 1
+        guard sidebarVisible else {
+            clearMask(on: detailBG)
+            return
+        }
+
+        // Align the left edge of the detail titlebar background to the right edge of the 1pt divider.
+        let trim = max(0, detailRect.minX - bgRect.minX)
+        guard trim > 0.1 else {
+            clearMask(on: detailBG)
+            return
+        }
+
+        let size = detailBG.bounds.size
+        detailBG.wantsLayer = true
+        guard let layer = detailBG.layer else { return }
+        if layer.mask !== maskLayer || abs(lastTrim - trim) > 0.05 || lastSize != size {
+            lastTrim = trim
+            lastSize = size
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            maskLayer.frame = CGRect(x: trim, y: 0, width: max(0, size.width - trim), height: size.height)
+            layer.mask = maskLayer
+            CATransaction.commit()
+        }
+    }
+
+    private func clearMask(on view: NSView) {
+        if view.layer?.mask === maskLayer {
+            view.layer?.mask = nil
+        }
+        lastTrim = 0
+        lastSize = view.bounds.size
+    }
+
+    private func observeViewIfNeeded(_ view: NSView) {
+        let id = ObjectIdentifier(view)
+        guard !observedViewIDs.contains(id) else { return }
+        observedViewIDs.insert(id)
+        view.postsFrameChangedNotifications = true
+        let token = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: view,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.align()
+            }
+        }
+        viewObservers.append(token)
+    }
+
+    private func findPrimarySplitView(in root: NSView) -> NSSplitView? {
+        if let sv = root as? NSSplitView,
+           sv.subviews.contains(where: { String(describing: type(of: $0)).contains("_NSSplitViewItemViewWrapper") }) {
+            return sv
+        }
+        for sub in root.subviews {
+            if let found = findPrimarySplitView(in: sub) { return found }
+        }
+        return nil
+    }
+
+    private func findViews(in root: NSView, matching predicate: (NSView) -> Bool) -> [NSView] {
+        var result: [NSView] = []
+        if predicate(root) {
+            result.append(root)
+        }
+        for sub in root.subviews {
+            result.append(contentsOf: findViews(in: sub, matching: predicate))
+        }
+        return result
+    }
+
+    func invalidate() {
+        let center = NotificationCenter.default
+        for token in windowObservers { center.removeObserver(token) }
+        for token in viewObservers { center.removeObserver(token) }
+        windowObservers.removeAll()
+        viewObservers.removeAll()
+        observedViewIDs.removeAll()
+        if let bg = observedTitlebarBG {
+            clearMask(on: bg)
+        }
+        observedTitlebarBG = nil
+    }
+}
