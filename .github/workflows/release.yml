@@ -88,33 +88,26 @@ jobs:
         run: |
           set -euo pipefail
           OUT_DIR="dist/release"
-          DMG_STAGE="dist/dmg-stage"
           ZIP_NAME="NotchVault-${VERSION}-macOS.zip"
           DMG_NAME="NotchVault-${VERSION}-macOS.dmg"
           ZIP_PATH="${OUT_DIR}/${ZIP_NAME}"
           DMG_PATH="${OUT_DIR}/${DMG_NAME}"
           SUMS_PATH="${OUT_DIR}/SHA256SUMS.txt"
 
-          rm -rf "${OUT_DIR}" "${DMG_STAGE}"
-          mkdir -p "${OUT_DIR}" "${DMG_STAGE}"
+          rm -rf "${OUT_DIR}"
+          mkdir -p "${OUT_DIR}"
 
           # Preserve macOS metadata and bundle symlinks in ZIP
           ditto -c -k --sequesterRsrc --keepParent dist/NotchVault.app "${ZIP_PATH}"
 
-          # Create drag-to-Applications DMG installer
-          cp -R dist/NotchVault.app "${DMG_STAGE}/NotchVault.app"
-          ln -s /Applications "${DMG_STAGE}/Applications"
-          hdiutil create \
-            -volname "NotchVault" \
-            -srcfolder "${DMG_STAGE}" \
-            -fs HFS+ \
-            -ov \
-            -format UDZO \
-            "${DMG_PATH}"
-          rm -rf "${DMG_STAGE}"
-
-          # Verify DMG integrity before publishing
-          hdiutil verify "${DMG_PATH}"
+          # Create custom drag-to-Applications DMG installer
+          chmod +x scripts/create-dmg.sh scripts/render-dmg-background.swift
+          ./scripts/create-dmg.sh \
+            --app dist/NotchVault.app \
+            --output "${DMG_PATH}" \
+            --volname "NotchVault" \
+            --version "${VERSION}" \
+            --icon Resources/AppIcon.icns
 
           (
             cd "${OUT_DIR}"

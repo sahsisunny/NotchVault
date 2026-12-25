@@ -30,7 +30,7 @@ public struct QuickPopupView: View {
         VStack(spacing: 0) {
             // Liquid Glass Search Field
             HStack(spacing: 10) {
-                NotchVaultPrismBadge(size: 22, pulseTrigger: store.lastCopiedPulse)
+                NotchVaultPrismBadge(size: 22)
                 TextField("Search clips, types (json, sql, jwt, file), or apps…", text: $store.searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14.5, weight: .regular))
@@ -102,7 +102,6 @@ public struct QuickPopupView: View {
                 HeroEmptyStateView(
                     title: "No Matching Clips",
                     message: "Try searching by keyword, format (json, jwt, sql), or switch filter category.",
-                    show3D: true,
                     actionTitle: "Clear Filters"
                 ) {
                     store.searchQuery = ""

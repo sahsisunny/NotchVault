@@ -103,16 +103,7 @@ public struct OnboardingView: View {
             .background(Color.primary.opacity(0.02))
         }
         .background(NotchVaultTheme.canvas(isLight: colorScheme == .light))
-        .preferredColorScheme(preferredScheme)
         .frame(width: 620, height: 500)
-    }
-
-    private var preferredScheme: ColorScheme? {
-        switch store.settings.appearanceMode {
-        case .system: return nil
-        case .light: return .light
-        case .dark: return .dark
-        }
     }
 
     // MARK: Step 1 — Welcome

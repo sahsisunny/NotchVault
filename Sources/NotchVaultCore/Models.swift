@@ -268,16 +268,6 @@ public struct ClipboardCollection: Identifiable, Codable, Hashable, Sendable {
         self.createdAt = createdAt
     }
 
-    public static let paletteHexOptions: [String] = [
-        "#0A84FF", "#5E5CE6", "#30D158", "#FF9F0A", "#FF375F", "#64D2FF", "#BF5AF2", "#AC8E68"
-    ]
-
-    public static let iconOptions: [String] = [
-        "folder.fill", "atom", "arrow.triangle.branch", "network",
-        "cylinder.split.1x2", "shippingbox.fill", "terminal.fill", "sparkles",
-        "bookmark.fill", "cpu.fill", "hammer.fill", "doc.text.fill"
-    ]
-
     public static let defaults: [ClipboardCollection] = UserProfile.developer.defaultCollections
 
     public static let sharedCollections: [ClipboardCollection] = [
@@ -350,8 +340,6 @@ public enum UserProfile: String, Codable, CaseIterable, Identifiable, Sendable {
         case .general: return "Simple history, files, links & quick notes"
         }
     }
-
-    public var showsDeveloperIntelligence: Bool { self == .developer }
 
     public var visibleFilterGroups: [ContentFilterGroup] {
         switch self {

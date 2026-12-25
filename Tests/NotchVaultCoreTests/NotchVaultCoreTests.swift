@@ -171,6 +171,10 @@ final class NotchVaultCoreTests: XCTestCase {
         XCTAssertNotEqual(sealed, secret)
         XCTAssertFalse(sealed.contains("supersecret"))
         XCTAssertEqual(vault.open(sealed), secret)
+        XCTAssertEqual(vault.openResult(sealed), .success(secret))
+        XCTAssertEqual(vault.openResult("not-valid-base64!!!"), .failure(.invalidCiphertext))
+        let wrongKeyVault = SecretVault(inMemoryKey: SymmetricKey(size: .bits256))
+        XCTAssertEqual(wrongKeyVault.openResult(sealed), .failure(.decryptionFailed))
 
         let masked = SecretVault.mask(secret)
         XCTAssertTrue(masked.hasPrefix("sk-"))

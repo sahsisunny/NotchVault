@@ -91,7 +91,6 @@ public struct WorkspaceView: View {
                 }
         }
         .navigationSplitViewStyle(.balanced)
-        .preferredColorScheme(preferredScheme)
         .tint(NotchVaultTheme.blue)
         .environment(\.locale, .autoupdatingCurrent)
         .onKeyPress(phases: .down) { press in
@@ -159,14 +158,6 @@ public struct WorkspaceView: View {
             AddSecretSheet { title, secret, kindLabel in
                 store.saveSecretToVault(plaintext: secret, title: title, reason: kindLabel)
             }
-        }
-    }
-
-    private var preferredScheme: ColorScheme? {
-        switch store.settings.appearanceMode {
-        case .system: return nil
-        case .light: return .light
-        case .dark: return .dark
         }
     }
 
@@ -320,30 +311,8 @@ public struct WorkspaceView: View {
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0.0"
             VStack(spacing: 4) {
-                Button {
-                    route = .about
-                } label: {
-                    HStack(spacing: 9) {
-                        NotchVaultPrismBadge(size: 22)
-                        Text("About")
-                            .font(.system(size: 13, weight: route == .about ? .semibold : .medium))
-                        Spacer()
-                    }
-                    .foregroundStyle(route == .about ? Color.white : Color.primary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(route == .about ? NotchVaultTheme.blue : Color.clear)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("About NotchVault")
-                .accessibilityAddTraits(route == .about ? .isSelected : [])
-                .padding(.horizontal, 10)
-
                 Button {
                     route = .settings
                 } label: {
@@ -367,33 +336,66 @@ public struct WorkspaceView: View {
                 .accessibilityAddTraits(route == .settings ? .isSelected : [])
                 .padding(.horizontal, 10)
 
+                Button {
+                    route = .about
+                } label: {
+                    HStack(spacing: 9) {
+                        NotchVaultPrismBadge(size: 22)
+                        Text("About")
+                            .font(.system(size: 13, weight: route == .about ? .semibold : .medium))
+                        Spacer()
+                    }
+                    .foregroundStyle(route == .about ? Color.white : Color.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(route == .about ? NotchVaultTheme.blue : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("About NotchVault")
+                .accessibilityAddTraits(route == .about ? .isSelected : [])
+                .padding(.horizontal, 10)
+
                 Divider()
                     .padding(.top, 4)
 
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(store.settings.isMonitoringPaused ? NotchVaultTheme.amber : NotchVaultTheme.mint)
-                        .frame(width: 7, height: 7)
-                    Text(store.settings.isMonitoringPaused ? "Paused" : "Monitoring")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    NotchVaultToggle(
-                        isOn: Binding(
-                            get: { !store.settings.isMonitoringPaused },
-                            set: { active in store.updateSettings { $0.isMonitoringPaused = !active } }
-                        ),
-                        tint: NotchVaultTheme.mint,
-                        isLight: colorScheme == .light,
-                        compact: true
-                    )
-                    .accessibilityLabel("Clipboard Monitoring")
-                    .accessibilityValue(store.settings.isMonitoringPaused ? "Paused" : "Active")
-                    Spacer()
-                    Text("v1.0.0")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(store.settings.isMonitoringPaused ? NotchVaultTheme.amber : NotchVaultTheme.mint)
+                            .frame(width: 7, height: 7)
+                        Text(store.settings.isMonitoringPaused ? "Paused" : "Monitoring")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.primary.opacity(0.85))
+                        Spacer(minLength: 8)
+                        NotchVaultToggle(
+                            isOn: Binding(
+                                get: { !store.settings.isMonitoringPaused },
+                                set: { active in store.updateSettings { $0.isMonitoringPaused = !active } }
+                            ),
+                            tint: NotchVaultTheme.mint,
+                            isLight: colorScheme == .light,
+                            compact: true
+                        )
+                        .accessibilityLabel("Clipboard Monitoring")
+                        .accessibilityValue(store.settings.isMonitoringPaused ? "Paused" : "Active")
+                    }
+
+                    HStack {
+                        Text("NotchVault")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                        Spacer()
+                        Text("v\(appVersion)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
                 }
                 .padding(.horizontal, 14)
+                .padding(.top, 4)
                 .padding(.bottom, 10)
             }
         }
@@ -477,11 +479,7 @@ public struct WorkspaceView: View {
                 onRerunOnboarding: { showOnboardingSheet = true }
             )
         case .about:
-            AboutView(
-                store: store,
-                onOpenSettings: { route = .settings },
-                onRerunOnboarding: { showOnboardingSheet = true }
-            )
+            AboutView(store: store)
         }
     }
 
@@ -562,7 +560,6 @@ public struct WorkspaceView: View {
                         HeroEmptyStateView(
                             title: "No Clips Found",
                             message: "Copy text, links, images, or files — NotchVault organizes and tags them locally.",
-                            show3D: true,
                             actionTitle: store.searchQuery.isEmpty ? nil : "Clear Search"
                         ) {
                             store.searchQuery = ""
@@ -646,8 +643,7 @@ public struct WorkspaceView: View {
                 } else {
                     HeroEmptyStateView(
                         title: "Nothing in \(title)",
-                        message: "Matching clips appear here automatically as you copy.",
-                        show3D: true
+                        message: "Matching clips appear here automatically as you copy."
                     )
                 }
             }
@@ -1039,6 +1035,13 @@ public struct WorkspaceView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 6)
+                    if store.categorizingItemIDs.contains(item.id) {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(NotchVaultTheme.violet)
+                            .help("Tagging with Apple Intelligence…")
+                            .accessibilityLabel("Tagging with Apple Intelligence")
+                    }
                     Text(item.relativeTimeLabel())
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
@@ -1342,7 +1345,8 @@ public struct WorkspaceView: View {
         let context = LAContext()
         var error: NSError?
         let revealAction: @MainActor () -> Void = {
-            if let plaintext = store.revealSecret(item) {
+            switch store.revealSecretResult(item) {
+            case .success(let plaintext):
                 revealHideTasks[item.id]?.cancel()
                 revealedSecrets[item.id] = plaintext
                 // Auto re-hide after 15 seconds for shoulder-surfing safety
@@ -1352,6 +1356,15 @@ public struct WorkspaceView: View {
                     revealedSecrets.removeValue(forKey: item.id)
                     revealHideTasks.removeValue(forKey: item.id)
                 }
+            case .failure(let vaultError):
+                switch vaultError {
+                case .keychainAccessFailed(let status):
+                    store.reportError("Keychain access failed (status \(status)). Unlock Keychain and try again.")
+                case .invalidCiphertext:
+                    store.reportError("Could not reveal secret — stored ciphertext is invalid.")
+                case .decryptionFailed:
+                    store.reportError("Could not decrypt secret — it was encrypted with a different Keychain key (e.g. from an earlier ad-hoc build).")
+                }
             }
         }
 
@@ -1359,10 +1372,13 @@ public struct WorkspaceView: View {
             context.evaluatePolicy(
                 .deviceOwnerAuthentication,
                 localizedReason: "Authenticate to reveal your encrypted Vault secret."
-            ) { success, _ in
-                if success {
-                    Task { @MainActor in
+            ) { success, authError in
+                Task { @MainActor in
+                    if success {
                         revealAction()
+                    } else if let laError = authError as? LAError,
+                              laError.code != .userCancel && laError.code != .appCancel && laError.code != .systemCancel {
+                        store.reportError("Authentication failed: \(laError.localizedDescription)")
                     }
                 }
             }
@@ -1406,26 +1422,41 @@ public struct WorkspaceView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    GlassGroup(spacing: 6) {
-                        HStack(spacing: 6) {
-                            Button {
-                                store.runAutoOrganizeWithFeedback()
-                            } label: {
-                                Label("Auto-Organize", systemImage: "sparkles")
-                            }
-                            .nativeGlassButton()
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-
-                            Button {
-                                showNewCollectionSheet = true
-                            } label: {
-                                Label("Manage Categories", systemImage: "checklist")
-                            }
-                            .nativeGlassProminentButton()
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
+                    HStack(spacing: 8) {
+                        Button {
+                            store.runAutoOrganizeWithFeedback()
+                        } label: {
+                            Label("Auto-Organize", systemImage: "sparkles")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 13)
+                                .frame(height: 28)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(colorScheme == .light ? Color.white : Color.white.opacity(0.08))
+                                )
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.75)
+                                )
                         }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            showNewCollectionSheet = true
+                        } label: {
+                            Label("Manage Categories", systemImage: "checklist")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .frame(height: 28)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(NotchVaultTheme.blue)
+                                )
+                                .shadow(color: NotchVaultTheme.blue.opacity(colorScheme == .light ? 0.25 : 0.35), radius: 5, y: 1.5)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
 
@@ -1439,43 +1470,12 @@ public struct WorkspaceView: View {
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 215), spacing: 14)], spacing: 14) {
                         ForEach(store.nonEmptyVisibleCollections) { col in
-                            let count = store.itemCount(in: col)
-                            let tint = Color(hex: col.colorHex)
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(tint.opacity(0.16))
-                                            .frame(width: 34, height: 34)
-                                        Image(systemName: col.icon)
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundStyle(tint)
-                                    }
-                                    Spacer()
-                                    Text("\(count)")
-                                        .font(.title3.monospacedDigit().weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(col.name).font(.headline)
-                                    Text(SmartCollectionMatcher.ruleSummary(for: col.name))
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                }
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .liquidGlass(cornerRadius: 14, interactive: true)
-                            .onTapGesture {
-                                route = .collection(col.id)
-                            }
-                            .contextMenu {
-                                Button("Open") { route = .collection(col.id) }
-                                Button("Remove Category", role: .destructive) {
-                                    store.deleteCollection(col)
-                                }
-                            }
+                            CollectionCard(
+                                collection: col,
+                                count: store.itemCount(in: col),
+                                onOpen: { route = .collection(col.id) },
+                                onDelete: { store.deleteCollection(col) }
+                            )
                         }
                     }
                 }
@@ -1485,6 +1485,125 @@ public struct WorkspaceView: View {
         .navigationTitle("Collections")
     }
 
+}
+
+// MARK: - Interactive Collection Card
+
+private struct CollectionCardButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private struct CollectionCard: View {
+    let collection: ClipboardCollection
+    let count: Int
+    let onOpen: () -> Void
+    let onDelete: () -> Void
+
+    @State private var isHovered = false
+    @State private var didPushCursor = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isLight: Bool { colorScheme == .light }
+    private var tint: Color { Color(hex: collection.colorHex) }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(tint.opacity(isHovered ? 0.25 : 0.16))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: collection.icon)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(tint)
+                            .scaleEffect(isHovered && !reduceMotion ? 1.08 : 1.0)
+                    }
+                    Spacer()
+                    Text("\(count)")
+                        .font(.title3.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(isHovered ? tint : .primary)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(collection.name)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(tint.opacity(0.85))
+                            .opacity(isHovered ? 1 : 0)
+                            .offset(x: isHovered || reduceMotion ? 0 : -4)
+                    }
+                    Text(SmartCollectionMatcher.ruleSummary(for: collection.name))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                shape.fill(tint.opacity(isHovered ? (isLight ? 0.065 : 0.11) : 0))
+            )
+            .liquidGlass(cornerRadius: 14, interactive: true)
+            .overlay(
+                shape.strokeBorder(
+                    tint.opacity(isHovered ? (isLight ? 0.52 : 0.62) : 0),
+                    lineWidth: 1.15
+                )
+            )
+            .shadow(
+                color: tint.opacity(isHovered ? (isLight ? 0.18 : 0.28) : 0),
+                radius: 14,
+                x: 0,
+                y: 7
+            )
+            .scaleEffect(isHovered && !reduceMotion ? 1.012 : 1.0)
+            .offset(y: isHovered && !reduceMotion ? -2.5 : 0)
+            .contentShape(shape)
+        }
+        .buttonStyle(CollectionCardButtonStyle())
+        .accessibilityLabel("\(collection.name), \(count) items")
+        .accessibilityHint("Opens this collection")
+        .onHover { hovering in
+            let animation: Animation? = reduceMotion
+                ? nil
+                : (hovering ? NotchVaultMotion.cardTilt : NotchVaultMotion.cardReset)
+            withAnimation(animation) {
+                isHovered = hovering
+            }
+            setPointerCursor(hovering)
+        }
+        .onDisappear {
+            isHovered = false
+            setPointerCursor(false)
+        }
+        .contextMenu {
+            Button("Open", action: onOpen)
+            Button("Remove Category", role: .destructive, action: onDelete)
+        }
+    }
+
+    private func setPointerCursor(_ active: Bool) {
+        if active && !didPushCursor {
+            NSCursor.pointingHand.push()
+            didPushCursor = true
+        } else if !active && didPushCursor {
+            NSCursor.pop()
+            didPushCursor = false
+        }
+    }
 }
 
 // MARK: - Snippet Editor Sheet

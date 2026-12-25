@@ -2,6 +2,12 @@ import CryptoKit
 import Foundation
 import Security
 
+public enum SecretVaultError: Error, Equatable, Sendable {
+    case keychainAccessFailed(OSStatus)
+    case invalidCiphertext
+    case decryptionFailed
+}
+
 /// Real AES-256-GCM Secrets Vault backed by a 256-bit master key stored in the macOS Keychain
 /// (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`). Never writes plaintext secrets to disk.
 public final class SecretVault: @unchecked Sendable {
@@ -18,7 +24,7 @@ public final class SecretVault: @unchecked Sendable {
     }
 
     public func seal(_ plaintext: String) -> String? {
-        guard let key = loadOrCreateKey(),
+        guard case .success(let key) = loadOrCreateKey(),
               let data = plaintext.data(using: .utf8),
               let sealed = try? AES.GCM.seal(data, using: key),
               let combined = sealed.combined else {
@@ -28,14 +34,27 @@ public final class SecretVault: @unchecked Sendable {
     }
 
     public func open(_ sealedBase64: String) -> String? {
-        guard let key = loadOrCreateKey(),
-              let combined = Data(base64Encoded: sealedBase64),
-              let box = try? AES.GCM.SealedBox(combined: combined),
-              let decrypted = try? AES.GCM.open(box, using: key),
-              let text = String(data: decrypted, encoding: .utf8) else {
-            return nil
+        if case .success(let plaintext) = openResult(sealedBase64) {
+            return plaintext
         }
-        return text
+        return nil
+    }
+
+    public func openResult(_ sealedBase64: String) -> Result<String, SecretVaultError> {
+        let keyResult = loadOrCreateKey()
+        guard case .success(let key) = keyResult else {
+            if case .failure(let err) = keyResult { return .failure(err) }
+            return .failure(.decryptionFailed)
+        }
+        guard let combined = Data(base64Encoded: sealedBase64),
+              let box = try? AES.GCM.SealedBox(combined: combined) else {
+            return .failure(.invalidCiphertext)
+        }
+        guard let decrypted = try? AES.GCM.open(box, using: key),
+              let text = String(data: decrypted, encoding: .utf8) else {
+            return .failure(.decryptionFailed)
+        }
+        return .success(text)
     }
 
     /// Produces a safe shoulder-surfing-resistant masked preview (e.g. `sk-••••••••••cdef`).
@@ -50,25 +69,35 @@ public final class SecretVault: @unchecked Sendable {
         return prefix + String(repeating: "•", count: maskLen) + suffix
     }
 
-    private func loadOrCreateKey() -> SymmetricKey? {
+    private func loadOrCreateKey() -> Result<SymmetricKey, SecretVaultError> {
         lock.lock()
         defer { lock.unlock() }
 
-        if let inMemoryKey { return inMemoryKey }
-        if let cachedKey { return cachedKey }
+        if let inMemoryKey { return .success(inMemoryKey) }
+        if let cachedKey { return .success(cachedKey) }
 
-        if let existing = readKeyFromKeychain() {
+        let (existing, status) = readKeyFromKeychain()
+        if let existing {
             cachedKey = existing
-            return existing
+            return .success(existing)
+        }
+
+        // CRITICAL: Only generate a new master key when no item exists in Keychain.
+        // Never overwrite an existing key on transient lock or ACL/auth errors (e.g. after re-signing).
+        guard status == errSecItemNotFound else {
+            return .failure(.keychainAccessFailed(status))
         }
 
         let fresh = SymmetricKey(size: .bits256)
-        saveKeyToKeychain(fresh)
+        let saveStatus = saveKeyToKeychain(fresh)
+        guard saveStatus == errSecSuccess else {
+            return .failure(.keychainAccessFailed(saveStatus))
+        }
         cachedKey = fresh
-        return fresh
+        return .success(fresh)
     }
 
-    private func readKeyFromKeychain() -> SymmetricKey? {
+    private func readKeyFromKeychain() -> (SymmetricKey?, OSStatus) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -79,21 +108,24 @@ public final class SecretVault: @unchecked Sendable {
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         guard status == errSecSuccess, let data = result as? Data, data.count == 32 else {
-            return nil
+            return (nil, status)
         }
-        return SymmetricKey(data: data)
+        return (SymmetricKey(data: data), status)
     }
 
-    private func saveKeyToKeychain(_ key: SymmetricKey) {
+    @discardableResult
+    private func saveKeyToKeychain(_ key: SymmetricKey) -> OSStatus {
         let keyData = key.withUnsafeBytes { Data($0) }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecAttrLabel as String: "NotchVault Vault Master Key",
+            kSecAttrSynchronizable as String: false,
             kSecValueData as String: keyData,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
         SecItemDelete(query as CFDictionary)
-        SecItemAdd(query as CFDictionary, nil)
+        return SecItemAdd(query as CFDictionary, nil)
     }
 }

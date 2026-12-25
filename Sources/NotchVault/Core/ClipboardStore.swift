@@ -28,6 +28,7 @@ public final class ClipboardStore: ObservableObject {
     @Published public var toastMessage: String?
     @Published public var lastError: String?
     @Published public var lastCopiedPulse: Bool = false
+    @Published public private(set) var categorizingItemIDs: Set<UUID> = []
     public var onShortcutsChanged: ((ShortcutBinding, ShortcutBinding) -> Void)?
     @Published public var liveNotchEvent: NotchLiveEvent?
     @Published public var recentlyCopiedItemID: UUID?
@@ -103,10 +104,6 @@ public final class ClipboardStore: ObservableObject {
         startMonitoring()
     }
 
-    public var vaultItems: [ClipboardItem] {
-        applySearch(items.filter(\.isVaultSecret), includeFilterGroup: true)
-    }
-
     public var workspaceItems: [ClipboardItem] {
         applySearch(items.filter { !$0.isVaultSecret }, includeFilterGroup: false)
     }
@@ -121,10 +118,6 @@ public final class ClipboardStore: ObservableObject {
 
     public var filteredItems: [ClipboardItem] {
         applySearch(items.filter { !$0.isVaultSecret }, includeFilterGroup: true)
-    }
-
-    public var pinnedItems: [ClipboardItem] {
-        applySearch(items.filter { $0.isPinned && !$0.isVaultSecret }, includeFilterGroup: true)
     }
 
     public var snippets: [ClipboardItem] {
@@ -263,10 +256,6 @@ public final class ClipboardStore: ObservableObject {
                 (item.sensitiveReason?.localizedCaseInsensitiveContains(query) ?? false) ||
                 (item.maskedPreview?.localizedCaseInsensitiveContains(query) ?? false)
         }
-    }
-
-    public var latestItem: ClipboardItem? {
-        items.first { !$0.isVaultSecret }
     }
 
     public var selectedItem: ClipboardItem? {
@@ -628,9 +617,9 @@ public final class ClipboardStore: ObservableObject {
         showToast("Moved back to History")
     }
 
-    public func revealSecret(_ item: ClipboardItem) -> String? {
-        guard item.isVaultSecret else { return item.content }
-        return SecretVault.shared.open(item.content)
+    public func revealSecretResult(_ item: ClipboardItem) -> Result<String, SecretVaultError> {
+        guard item.isVaultSecret else { return .success(item.content) }
+        return SecretVault.shared.openResult(item.content)
     }
 
     public func copySecretWithAutoClear(_ item: ClipboardItem, seconds: Int = 30) {
@@ -674,10 +663,38 @@ public final class ClipboardStore: ObservableObject {
         showToast("Moved & encrypted in Vault")
     }
 
-    public func updateItemContent(_ item: ClipboardItem, content: String, label: String = "Updated clip") {
+    public func updateItemContent(
+        _ item: ClipboardItem,
+        content: String,
+        label: String = "Updated clip",
+        suggestedKind: ContentKind? = nil,
+        suggestedLanguage: String? = nil
+    ) {
         guard !item.isVaultSecret, let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
         items[idx].content = content
         items[idx].characterCount = content.count
+
+        let detected = ClipboardIntelligence.detect(content)
+        let newKind = suggestedKind ?? detected.kind
+        let newLanguage = suggestedLanguage ?? detected.language
+        let kindChanged = (items[idx].kind != newKind) || (items[idx].language != newLanguage)
+
+        items[idx].kind = newKind
+        items[idx].language = newLanguage
+
+        if kindChanged {
+            let remoteMetaTags = items[idx].allTags.filter {
+                $0.caseInsensitiveCompare(ClipboardSourceResolver.handoffTag) == .orderedSame
+                    || $0.caseInsensitiveCompare(ClipboardSourceResolver.mobileTag) == .orderedSame
+            }
+            let refreshedTags = SmartTagger.suggestTags(for: items[idx])
+            items[idx].tags = SmartTagger.mergeTags(existing: refreshedTags, incoming: remoteMetaTags, limit: 6)
+
+            if settings.autoOrganizeCollections {
+                items[idx].collectionID = SmartCollectionMatcher.suggestedCollection(for: items[idx], in: visibleCollections)?.id
+            }
+        }
+
         storage.saveHistory(items)
         showToast(label)
     }
@@ -727,8 +744,10 @@ public final class ClipboardStore: ObservableObject {
             let targetID = enriched.id
             let snapshotItem = enriched
             let snapshotCollections = visibleCollections
+            categorizingItemIDs.insert(targetID)
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                defer { self.categorizingItemIDs.remove(targetID) }
                 let result = await AppleIntelligenceService.shared.autoCategorize(
                     item: snapshotItem,
                     collections: snapshotCollections,

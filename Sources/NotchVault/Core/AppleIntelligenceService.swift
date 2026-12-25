@@ -9,11 +9,6 @@ public enum AppleIntelligenceStatus: Equatable, Sendable {
     case available
     case unavailable(reason: String)
 
-    public var isAvailable: Bool {
-        if case .available = self { return true }
-        return false
-    }
-
     public var label: String {
         switch self {
         case .available:
@@ -29,11 +24,10 @@ public enum AppleIntelligenceAction: String, CaseIterable, Identifiable, Sendabl
     case smartTitle = "Smart Title"
     case classify = "Classify"
     case explain = "Explain"
-    case optimize = "Optimize"
-    case fixBugs = "Fix Bugs"
     case addComments = "Add Comments"
     case explainSchema = "Explain Schema"
     case generateModel = "Generate Model"
+    case askAI = "Ask AI"
     case explainFlags = "Explain Flags"
     case checkSafety = "Check Safety"
     case describeAltText = "Describe (Alt Text)"
@@ -53,11 +47,10 @@ public enum AppleIntelligenceAction: String, CaseIterable, Identifiable, Sendabl
         case .smartTitle: return "tag"
         case .classify: return "folder.badge.gearshape"
         case .explain: return "text.bubble"
-        case .optimize: return "bolt.badge.checkmark"
-        case .fixBugs: return "ladybug"
         case .addComments: return "text.alignleft"
         case .explainSchema: return "tablecells"
         case .generateModel: return "chevron.left.forwardslash.chevron.right"
+        case .askAI: return "bubble.left.and.text.bubble.right"
         case .explainFlags: return "flag"
         case .checkSafety: return "shield.lefthalf.filled"
         case .describeAltText: return "eye"
@@ -73,7 +66,7 @@ public enum AppleIntelligenceAction: String, CaseIterable, Identifiable, Sendabl
 
     public var isReplaceableResult: Bool {
         switch self {
-        case .optimize, .fixBugs, .addComments, .rewritePolish, .fixGrammar, .generateModel:
+        case .addComments, .rewritePolish, .fixGrammar, .generateModel:
             return true
         default:
             return false
@@ -90,7 +83,7 @@ public enum AppleIntelligenceAction: String, CaseIterable, Identifiable, Sendabl
         case .shell:
             return [.explainFlags, .checkSafety]
         case .code, .sql, .html, .css, .xml:
-            return [.explain, .optimize, .fixBugs, .addComments]
+            return [.explain, .addComments]
         case .image:
             return [.describeAltText, .smartTitle, .redactSensitive]
         case .fileReference:
@@ -112,17 +105,20 @@ public struct AppleIntelligenceInsight: Equatable, Sendable {
     public let text: String
     public let usedOnDeviceModel: Bool
     public let suggestedCollectionName: String?
+    public let question: String?
 
     public init(
         action: AppleIntelligenceAction,
         text: String,
         usedOnDeviceModel: Bool,
-        suggestedCollectionName: String? = nil
+        suggestedCollectionName: String? = nil,
+        question: String? = nil
     ) {
         self.action = action
         self.text = text
         self.usedOnDeviceModel = usedOnDeviceModel
         self.suggestedCollectionName = suggestedCollectionName
+        self.question = question
     }
 }
 
@@ -242,12 +238,22 @@ public final class AppleIntelligenceService {
         for item: ClipboardItem,
         collections: [ClipboardCollection],
         enabled: Bool,
-        extractedContext: String? = nil
+        extractedContext: String? = nil,
+        customQuestion: String? = nil
     ) async -> AppleIntelligenceInsight {
         guard !item.isVaultSecret else {
             return AppleIntelligenceInsight(
                 action: action,
                 text: "AI processing is strictly disabled for Vault secrets.",
+                usedOnDeviceModel: false
+            )
+        }
+
+        let trimmedQuestion = customQuestion?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if action == .askAI, (trimmedQuestion?.isEmpty ?? true) {
+            return AppleIntelligenceInsight(
+                action: .askAI,
+                text: "Enter a question about this clip to ask Apple Intelligence.",
                 usedOnDeviceModel: false
             )
         }
@@ -281,13 +287,13 @@ public final class AppleIntelligenceService {
 
         // Always handle empty/media/file gracefully when no extracted text exists
         if snippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return fallback(action: action, item: item, collections: collections, snippet: snippet, reason: nil)
+            return fallback(action: action, item: item, collections: collections, snippet: snippet, reason: nil, customQuestion: trimmedQuestion)
         }
 
         #if canImport(FoundationModels)
         if enabled, #available(macOS 26.0, *), case .available = SystemLanguageModel.default.availability {
             do {
-                let prompt = buildPrompt(action: action, item: item, snippet: snippet, collections: collections)
+                let prompt = buildPrompt(action: action, item: item, snippet: snippet, collections: collections, customQuestion: trimmedQuestion)
                 let session = LanguageModelSession(
                     instructions: "You are a concise, accurate macOS assistant inside NotchVault. Never repeat secrets. Return clean plain text only without markdown headings."
                 )
@@ -300,22 +306,24 @@ public final class AppleIntelligenceService {
                     action: action,
                     text: cleaned,
                     usedOnDeviceModel: true,
-                    suggestedCollectionName: matchedCol
+                    suggestedCollectionName: matchedCol,
+                    question: action == .askAI ? trimmedQuestion : nil
                 )
             } catch {
-                return fallback(action: action, item: item, collections: collections, snippet: snippet, reason: "On-device model busy")
+                return fallback(action: action, item: item, collections: collections, snippet: snippet, reason: "On-device model busy", customQuestion: trimmedQuestion)
             }
         }
         #endif
 
-        return fallback(action: action, item: item, collections: collections, snippet: snippet, reason: nil)
+        return fallback(action: action, item: item, collections: collections, snippet: snippet, reason: nil, customQuestion: trimmedQuestion)
     }
 
     private func buildPrompt(
         action: AppleIntelligenceAction,
         item: ClipboardItem,
         snippet: String,
-        collections: [ClipboardCollection]
+        collections: [ClipboardCollection],
+        customQuestion: String? = nil
     ) -> String {
         switch action {
         case .summarize:
@@ -327,16 +335,23 @@ public final class AppleIntelligenceService {
             return "Pick the single best collection from [\(names)] for this item. Reply with ONLY the exact collection name and a 4-word reason:\n\n\(snippet)"
         case .explain:
             return "Explain what this \(item.kind.rawValue) snippet does in 1–2 concise sentences:\n\n\(snippet)"
-        case .optimize:
-            return "Return an improved, cleaner version of this \(item.kind.rawValue) snippet with no extra prose:\n\n\(snippet)"
-        case .fixBugs:
-            return "Identify any bugs or edge cases in this \(item.kind.rawValue) snippet and provide a brief fix:\n\n\(snippet)"
         case .addComments:
-            return "Add concise inline comments explaining the intent of this \(item.kind.rawValue) snippet:\n\n\(snippet)"
+            return "Add concise inline comments explaining the intent of this \(item.kind.rawValue) snippet. Return ONLY the code with no markdown fences:\n\n\(snippet)"
         case .explainSchema:
             return "Briefly explain the structure, key fields, and data types of this JSON payload:\n\n\(snippet)"
         case .generateModel:
-            return "Generate a clean Swift Codable struct matching this JSON payload:\n\n\(snippet)"
+            return "Generate complete, valid Swift Codable structs matching this JSON payload. Return ONLY the Swift code with no markdown code fences or commentary:\n\n\(snippet)"
+        case .askAI:
+            let q = customQuestion ?? ""
+            return """
+            Help the user with this \(item.kind.rawValue) clip. Fulfill their request directly — whether it is a question about the content OR a conversion, rewrite, translation, or code/data generation task (for example, converting Swift structs to example JSON, changing languages, or formatting).
+            Only refuse if the request genuinely cannot be fulfilled. If returning code or JSON, return clean, complete, valid output directly with no markdown headings or extra commentary.
+
+            Request: \(q)
+
+            Clip content:
+            \(snippet)
+            """
         case .explainFlags:
             return "Explain each command, subcommand, and flag in this shell command concisely:\n\n\(snippet)"
         case .checkSafety:
@@ -366,7 +381,8 @@ public final class AppleIntelligenceService {
         item: ClipboardItem,
         collections: [ClipboardCollection],
         snippet: String,
-        reason: String?
+        reason: String?,
+        customQuestion: String? = nil
     ) -> AppleIntelligenceInsight {
         let prefix = reason.map { "(\($0)) " } ?? ""
         switch action {
@@ -401,10 +417,6 @@ public final class AppleIntelligenceService {
                 ? "SQL query operating on relational data (\(item.lineCount) line(s))."
                 : "Detected as \(item.kind.rawValue) (\(item.language ?? "code"), \(item.lineCount) line(s))."
             return AppleIntelligenceInsight(action: action, text: prefix + detail, usedOnDeviceModel: false)
-        case .optimize:
-            return AppleIntelligenceInsight(action: action, text: prefix + ClipboardIntelligence.formatCodeBasic(item.content), usedOnDeviceModel: false)
-        case .fixBugs:
-            return AppleIntelligenceInsight(action: action, text: prefix + "No obvious syntax issues detected locally. Enable Apple Intelligence in System Settings for deep review.", usedOnDeviceModel: false)
         case .addComments:
             return AppleIntelligenceInsight(action: action, text: prefix + "// \(item.kind.rawValue) snippet\n" + item.content, usedOnDeviceModel: false)
         case .explainSchema:
@@ -416,6 +428,11 @@ public final class AppleIntelligenceService {
         case .generateModel:
             let code = ClipboardIntelligence.jsonToSwiftStruct(item.content) ?? "// Unable to infer model"
             return AppleIntelligenceInsight(action: action, text: code, usedOnDeviceModel: false)
+        case .askAI:
+            let message = snippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "This clip doesn't have readable text for Apple Intelligence to inspect."
+                : prefix + "Enable Apple Intelligence in System Settings (macOS 26+) to ask custom questions about this clip."
+            return AppleIntelligenceInsight(action: action, text: message, usedOnDeviceModel: false, question: customQuestion)
         case .explainFlags:
             let flags = item.content.split(separator: " ").filter { $0.hasPrefix("-") }.joined(separator: ", ")
             return AppleIntelligenceInsight(action: action, text: flags.isEmpty ? "No CLI flags detected in this command." : "Flags used: \(flags)", usedOnDeviceModel: false)

@@ -345,71 +345,37 @@ public struct SettingsView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
 
-            // Row 3: Equal-Height Language & Reduce Motion Cards
-            HStack(alignment: .top, spacing: 14) {
-                cardContainer {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(NotchVaultTheme.cyan.opacity(isLight ? 0.13 : 0.22))
-                                .frame(width: 36, height: 36)
-                            Image(systemName: "globe")
-                                .font(.system(size: 15.5, weight: .semibold))
-                                .foregroundStyle(NotchVaultTheme.cyan)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Language")
-                                .font(.system(size: 14, weight: .bold))
-                            Text("Follows your macOS system language automatically.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Text(Locale.autoupdatingCurrent.localizedString(forIdentifier: Locale.autoupdatingCurrent.identifier) ?? Locale.autoupdatingCurrent.identifier)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5.5)
-                            .background(recessedFill, in: Capsule())
-                            .overlay(Capsule().strokeBorder(cardBorder.opacity(0.7), lineWidth: 0.65))
+            // Row 3: Reduce Motion Card
+            cardContainer {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(NotchVaultTheme.violet.opacity(isLight ? 0.13 : 0.22))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "figure.walk.motion")
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(NotchVaultTheme.violet)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                }
-                .frame(maxWidth: .infinity)
-
-                cardContainer {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(NotchVaultTheme.violet.opacity(isLight ? 0.13 : 0.22))
-                                .frame(width: 36, height: 36)
-                            Image(systemName: "figure.walk.motion")
-                                .font(.system(size: 15.5, weight: .semibold))
-                                .foregroundStyle(NotchVaultTheme.violet)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Reduce Motion")
-                                .font(.system(size: 14, weight: .bold))
-                            Text("Swap particle & spring animations for quick, calm fades.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 10)
-                        NotchVaultToggle(
-                            isOn: Binding(
-                                get: { store.settings.reduceMotionOverride },
-                                set: { val in store.updateSettings { $0.reduceMotionOverride = val } }
-                            ),
-                            tint: NotchVaultTheme.violet,
-                            isLight: isLight
-                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Reduce Motion")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("Swap particle & spring animations for quick, calm fades.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    Spacer(minLength: 10)
+                    NotchVaultToggle(
+                        isOn: Binding(
+                            get: { store.settings.reduceMotionOverride },
+                            set: { val in store.updateSettings { $0.reduceMotionOverride = val } }
+                        ),
+                        tint: NotchVaultTheme.violet,
+                        isLight: isLight
+                    )
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -903,7 +869,7 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - 3. Behavior Tab (Full-Space Live Overview + Taller 2×2 Visual Cards + Copy Pipeline)
+    // MARK: - 3. Behavior Tab (Full-Space Live Overview + Behavior Cards)
     private var behaviorCard: some View {
         let isMonitoringActive = !store.settings.isMonitoringPaused
         return VStack(alignment: .leading, spacing: 14) {
@@ -917,18 +883,15 @@ public struct SettingsView: View {
                 }
             }
 
-            // Spacious 2×2 Interactive Visual Cards
-            LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)],
-                spacing: 14
-            ) {
+            // Single-Column Full-Width Behavior Rows
+            VStack(spacing: 12) {
                 behaviorVisualCard(
                     title: "Show MacBook Notch Shelf",
                     subtitle: "Keep the collapsed shelf flush with your MacBook camera notch.",
                     icon: "macbook.gen2",
                     iconColor: NotchVaultTheme.blue,
                     tint: NotchVaultTheme.blue,
-                    visualHeight: 122,
+                    visualHeight: 102,
                     isOn: Binding(
                         get: { store.settings.showNotchPill },
                         set: { val in store.updateSettings { $0.showNotchPill = val } }
@@ -943,7 +906,7 @@ public struct SettingsView: View {
                     icon: "cursorarrow.motionlines",
                     iconColor: NotchVaultTheme.cyan,
                     tint: NotchVaultTheme.blue,
-                    visualHeight: 122,
+                    visualHeight: 102,
                     isOn: Binding(
                         get: { store.settings.expandNotchOnHover },
                         set: { val in store.updateSettings { $0.expandNotchOnHover = val } }
@@ -953,90 +916,18 @@ public struct SettingsView: View {
                 }
 
                 behaviorVisualCard(
-                    title: "Clipboard Monitoring",
-                    subtitle: isMonitoringActive ? "Capturing text, code, links, images, and files locally." : "Paused — new copies are ignored until resumed.",
-                    icon: isMonitoringActive ? "waveform.path.ecg" : "pause.fill",
-                    iconColor: isMonitoringActive ? NotchVaultTheme.mint : NotchVaultTheme.amber,
-                    tint: NotchVaultTheme.mint,
-                    visualHeight: 122,
-                    isOn: Binding(
-                        get: { !store.settings.isMonitoringPaused },
-                        set: { active in store.updateSettings { $0.isMonitoringPaused = !active } }
-                    )
-                ) {
-                    monitoringVisual(isActive: isMonitoringActive)
-                }
-
-                behaviorVisualCard(
                     title: "Apple Intelligence Tagging",
                     subtitle: AppleIntelligenceService.shared.status.label,
                     icon: "sparkles",
                     iconColor: NotchVaultTheme.violet,
                     tint: NotchVaultTheme.indigo,
-                    visualHeight: 122,
+                    visualHeight: 102,
                     isOn: Binding(
                         get: { store.settings.enableAppleIntelligence },
                         set: { val in store.updateSettings { $0.enableAppleIntelligence = val } }
                     )
                 ) {
                     intelligenceVisual(isOn: store.settings.enableAppleIntelligence)
-                }
-            }
-
-            // Live "How Every Copy Is Processed" Pipeline Card
-            cardContainer {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        cardHeader(
-                            title: "How Every Copy Is Processed",
-                            subtitle: "Live preview of your active capture, privacy, and tagging pipeline."
-                        )
-                        Spacer()
-                        Text(isMonitoringActive ? "Live Pipeline" : "Pipeline Paused")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(isMonitoringActive ? (isLight ? Color(hex: "#047857") : Color(hex: "#6EE7B7")) : NotchVaultTheme.amber)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill((isMonitoringActive ? NotchVaultTheme.mint : NotchVaultTheme.amber).opacity(isLight ? 0.12 : 0.18)))
-                    }
-
-                    HStack(spacing: 8) {
-                        pipelineStepTile(
-                            step: "1",
-                            title: "Copy Detected",
-                            detail: isMonitoringActive ? "Watches macOS clipboard" : "Paused",
-                            icon: "doc.on.clipboard.fill",
-                            color: NotchVaultTheme.blue,
-                            active: isMonitoringActive
-                        )
-                        pipelineArrow(active: isMonitoringActive)
-                        pipelineStepTile(
-                            step: "2",
-                            title: "Secret Scan",
-                            detail: store.settings.storeSecretsInVault ? "Encrypts to Vault" : (store.settings.excludeSensitiveContent ? "Blocks secrets" : "Scan disabled"),
-                            icon: "lock.shield.fill",
-                            color: NotchVaultTheme.mint,
-                            active: isMonitoringActive && (store.settings.storeSecretsInVault || store.settings.excludeSensitiveContent)
-                        )
-                        pipelineArrow(active: isMonitoringActive && store.settings.enableAppleIntelligence)
-                        pipelineStepTile(
-                            step: "3",
-                            title: "Smart Tagging",
-                            detail: store.settings.enableAppleIntelligence ? "On-device categories" : "Skipped",
-                            icon: "sparkles",
-                            color: NotchVaultTheme.violet,
-                            active: isMonitoringActive && store.settings.enableAppleIntelligence
-                        )
-                        pipelineArrow(active: isMonitoringActive)
-                        pipelineStepTile(
-                            step: "4",
-                            title: "Saved Locally",
-                            detail: store.settings.showNotchPill ? "Notch shelf + Workspace" : "Workspace only",
-                            icon: "internaldrive.fill",
-                            color: NotchVaultTheme.indigo,
-                            active: isMonitoringActive
-                        )
-                    }
                 }
             }
 
@@ -1198,61 +1089,18 @@ public struct SettingsView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder.opacity(0.65), lineWidth: 0.6))
     }
 
-    private func pipelineStepTile(step: String, title: String, detail: String, icon: String, color: Color, active: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(active ? color.opacity(isLight ? 0.14 : 0.22) : Color.primary.opacity(0.06))
-                        .frame(width: 30, height: 30)
-                    Image(systemName: icon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(active ? color : .secondary.opacity(0.5))
-                }
-                Spacer()
-                Text(step)
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundStyle(.tertiary)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(active ? .primary : .secondary)
-                    .lineLimit(1)
-                Text(detail)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(recessedFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(active ? color.opacity(0.24) : cardBorder.opacity(0.6), lineWidth: 0.7)
-        )
-        .opacity(active ? 1.0 : 0.65)
-    }
-
-    private func pipelineArrow(active: Bool) -> some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 10, weight: .bold))
-            .foregroundStyle(active ? NotchVaultTheme.blue.opacity(0.65) : Color.secondary.opacity(0.3))
-    }
-
     private func behaviorVisualCard<Visual: View>(
         title: String,
         subtitle: String,
         icon: String,
         iconColor: Color,
         tint: Color,
-        visualHeight: CGFloat = 86,
+        visualHeight: CGFloat = 90,
         isOn: Binding<Bool>,
         @ViewBuilder visual: () -> Visual
     ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Generous live-reactive illustration stage
+        HStack(alignment: .center, spacing: 16) {
+            // Left live-reactive illustration stage (single-row full-width layout)
             ZStack {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(isLight ? Color(hex: "#F1F5FB") : Color.white.opacity(0.04))
@@ -1260,44 +1108,40 @@ public struct SettingsView: View {
                     .strokeBorder(cardBorder.opacity(0.65), lineWidth: 0.6)
                 visual()
             }
-            .frame(height: visualHeight)
+            .frame(width: 296, height: visualHeight)
             .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
 
-            HStack(alignment: .center, spacing: 11) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [iconColor.opacity(isOn.wrappedValue ? 0.92 : 0.45), iconColor.opacity(isOn.wrappedValue ? 1.0 : 0.55)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [iconColor.opacity(isOn.wrappedValue ? 0.92 : 0.45), iconColor.opacity(isOn.wrappedValue ? 1.0 : 0.55)],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
-                        .frame(width: 32, height: 32)
-                    Image(systemName: icon)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 6)
-
-                NotchVaultToggle(isOn: isOn, tint: tint, isLight: isLight)
+                    )
+                    .frame(width: 34, height: 34)
+                Image(systemName: icon)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(.white)
             }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 10)
+
+            NotchVaultToggle(isOn: isOn, tint: tint, isLight: isLight)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -1419,55 +1263,7 @@ public struct SettingsView: View {
         .padding(.top, 8)
     }
 
-    // Mini illustration 3: Clipboard capture stream vs. paused
-    private func monitoringVisual(isActive: Bool) -> some View {
-        HStack(spacing: 16) {
-            VStack(spacing: 5) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(cardBackground)
-                        .frame(width: 50, height: 50)
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(cardBorder, lineWidth: 0.75))
-                        .shadow(color: .black.opacity(isLight ? 0.04 : 0.2), radius: 4, y: 1.5)
-                    Image(systemName: "doc.on.clipboard.fill")
-                        .font(.system(size: 21))
-                        .foregroundStyle(isActive ? NotchVaultTheme.blue : .secondary.opacity(0.5))
-                }
-                Text("Copy")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack(spacing: 6) {
-                ForEach(0..<4, id: \.self) { idx in
-                    Circle()
-                        .fill(isActive ? NotchVaultTheme.mint.opacity(0.35 + Double(idx) * 0.2) : NotchVaultTheme.amber.opacity(0.45))
-                        .frame(width: idx == 2 ? 7.5 : 5.5, height: idx == 2 ? 7.5 : 5.5)
-                }
-                Image(systemName: isActive ? "chevron.right" : "pause.fill")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(isActive ? NotchVaultTheme.mint : NotchVaultTheme.amber)
-            }
-            .padding(.bottom, 14)
-
-            VStack(spacing: 5) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(cardBackground)
-                        .frame(width: 50, height: 50)
-                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isActive ? NotchVaultTheme.mint.opacity(0.48) : cardBorder, lineWidth: 0.9))
-                        .shadow(color: isActive ? NotchVaultTheme.mint.opacity(0.18) : .clear, radius: 6, y: 2)
-                    NotchVaultPrismBadge(size: 28)
-                        .opacity(isActive ? 1.0 : 0.45)
-                }
-                Text(isActive ? "Captured" : "Paused")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(isActive ? (isLight ? Color(hex: "#047857") : Color(hex: "#6EE7B7")) : NotchVaultTheme.amber)
-            }
-        }
-    }
-
-    // Mini illustration 4: Smart auto-tagging chips lighting up
+    // Mini illustration 3: Smart auto-tagging chips lighting up
     private func intelligenceVisual(isOn: Bool) -> some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
@@ -1530,15 +1326,8 @@ public struct SettingsView: View {
     // MARK: - 4. Privacy Tab (Individual Floating Cards Directly on Canvas)
     private var privacyCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Row 1: 3 Independent Visual Privacy Cards
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 14),
-                    GridItem(.flexible(), spacing: 14),
-                    GridItem(.flexible(), spacing: 14)
-                ],
-                spacing: 14
-            ) {
+            // Single-Column Full-Width Privacy Rows
+            VStack(spacing: 12) {
                 behaviorVisualCard(
                     title: "Encrypted Vault",
                     subtitle: "Mask & encrypt detected secrets with AES-256-GCM.",
@@ -1582,8 +1371,8 @@ public struct SettingsView: View {
                 }
             }
 
-            // Row 2: Independent History Limit & Retention Dropdown Cards
-            HStack(spacing: 14) {
+            // Single-Column History Limit & Retention Dropdown Rows
+            VStack(spacing: 12) {
                 let historyOptions: [(label: String, value: Int)] = [
                     ("100 items", 100),
                     ("250 items", 250),
@@ -2124,22 +1913,6 @@ public struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-    }
-
-    private func rowSurface<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(recessedFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder.opacity(0.65), lineWidth: 0.6))
-    }
-
-    private func rowIcon(_ systemName: String) -> some View {
-        Image(systemName: systemName)
-            .font(.system(size: 14, weight: .regular))
-            .foregroundStyle(.secondary)
-            .frame(width: 22)
     }
 
     private func subtleButton(

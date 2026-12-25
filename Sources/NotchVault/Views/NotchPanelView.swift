@@ -125,8 +125,6 @@ public struct NotchPanelView: View {
     @State private var shellScaleY: CGFloat = 1.0
     @State private var openSequenceTask: Task<Void, Never>?
 
-    public static let expandedWidth: CGFloat = 468
-
     private var openSpring: Animation {
         if reduceMotion || store.settings.reduceMotionOverride {
             return .linear(duration: 0.01)
@@ -728,7 +726,6 @@ public struct NotchPanelView: View {
             HStack(spacing: 6) {
                 NotchVaultPrismBadge(
                     size: isHovered ? 18 : 16,
-                    pulseTrigger: store.lastCopiedPulse,
                     tint: nil
                 )
             }
@@ -975,7 +972,17 @@ public struct NotchPanelView: View {
                     .lineLimit(1)
 
                 HStack(spacing: 3.5) {
-                    if item.isVaultSecret {
+                    let isFixingTitle = fixingTitleItemIDs.contains(item.id)
+                    let isAutoTagging = store.categorizingItemIDs.contains(item.id)
+                    if isFixingTitle {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(NotchVaultTheme.violet)
+                        Text("Fixing title…")
+                            .font(.system(size: compactW ? 10 : 10.5, weight: .medium))
+                            .foregroundStyle(NotchVaultTheme.violet)
+                            .lineLimit(1)
+                    } else if item.isVaultSecret {
                         Text(item.maskedPreview ?? "••••••••••••")
                             .font(.system(size: compactW ? 9.5 : 10, weight: .medium, design: .monospaced))
                             .foregroundStyle(NotchVaultTheme.mint)
@@ -1001,6 +1008,13 @@ public struct NotchPanelView: View {
                         .foregroundStyle(secondaryText.opacity(0.85))
                         .lineLimit(1)
                         .fixedSize()
+                    if isAutoTagging && !isFixingTitle {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(NotchVaultTheme.violet)
+                            .padding(.leading, 2)
+                            .help("Tagging with Apple Intelligence…")
+                    }
                 }
             }
 
@@ -1138,6 +1152,7 @@ public struct NotchPanelView: View {
                 if isFixing {
                     ProgressView()
                         .controlSize(.mini)
+                        .tint(NotchVaultTheme.violet)
                         .frame(width: btnW, height: btnH)
                 } else {
                     Image(systemName: "sparkles")
@@ -1148,7 +1163,7 @@ public struct NotchPanelView: View {
             }
             .buttonStyle(.plain)
             .disabled(isFixing)
-            .help("Fix title with Apple Intelligence")
+            .help(isFixing ? "Generating title with Apple Intelligence…" : "Fix title with Apple Intelligence")
 
         case .delete:
             Button {

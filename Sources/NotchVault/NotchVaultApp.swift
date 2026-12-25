@@ -435,6 +435,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.titlebarSeparatorStyle = .line
         window.delegate = self
         window.sharingType = currentSharingType
+        window.appearance = resolvedAppearance(for: store.settings.appearanceMode)
         window.center()
         self.workspaceWindow = window
         self.titlebarAligner = TitlebarSeparatorAligner(window: window)
@@ -531,6 +532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.applyScreenSharingProtection(self.store.settings.hideFromScreenSharing)
+                    self.applyAppearance(self.store.settings.appearanceMode)
                 }
             }
             .store(in: &cancellables)
@@ -646,6 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             panel.hidesOnDeactivate = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.sharingType = currentSharingType
+            panel.appearance = resolvedAppearance(for: store.settings.appearanceMode)
             panel.contentView = hosting
             self.quickPopupPanel = panel
         }
@@ -701,14 +704,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func applyAppearance(_ mode: AppearanceMode) {
+    private func resolvedAppearance(for mode: AppearanceMode) -> NSAppearance? {
         switch mode {
-        case .system:
-            NSApp.appearance = nil
-        case .light:
-            NSApp.appearance = NSAppearance(named: .aqua)
-        case .dark:
-            NSApp.appearance = NSAppearance(named: .darkAqua)
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+
+    private func applyAppearance(_ mode: AppearanceMode) {
+        let appearance = resolvedAppearance(for: mode)
+        NSApp.appearance = appearance
+        for window in NSApp.windows {
+            window.appearance = appearance
+            window.contentView?.needsDisplay = true
+            for sheet in window.sheets {
+                sheet.appearance = appearance
+                sheet.contentView?.needsDisplay = true
+            }
         }
     }
 

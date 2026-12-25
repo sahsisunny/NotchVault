@@ -70,11 +70,6 @@ public enum NotchVaultTheme {
         return .secondary
     }
 
-    // Semantic surfaces that automatically adapt to Light & Dark Mode
-    public static let surfaceFill = Color(nsColor: .controlBackgroundColor)
-    public static let subtleBorder = Color(nsColor: .separatorColor)
-    public static let codeBackground = Color(nsColor: .textBackgroundColor)
-
     public static let brandGradient = LinearGradient(
         colors: [blue, indigo],
         startPoint: .top,
@@ -230,24 +225,6 @@ public extension View {
                 highlighted: highlighted,
                 shadowRadius: 10,
                 shadowY: 4
-            )
-        )
-    }
-
-    func liquidGlassShape<S: InsettableShape>(
-        _ shape: S,
-        interactive: Bool = false,
-        highlighted: Bool = false,
-        shadowRadius: CGFloat = 18,
-        shadowY: CGFloat = 10
-    ) -> some View {
-        modifier(
-            LiquidGlassSurface(
-                shape: shape,
-                interactive: interactive,
-                highlighted: highlighted,
-                shadowRadius: shadowRadius,
-                shadowY: shadowY
             )
         )
     }

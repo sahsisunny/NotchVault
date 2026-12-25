@@ -864,8 +864,14 @@ public enum ClipboardIntelligence {
     }
 
     public static func detectCodeLanguage(_ text: String) -> String? {
-        if text.contains("func ") && (text.contains("->") || text.contains("struct ") || text.contains("import SwiftUI")) {
+        if (text.contains("func ") && (text.contains("->") || text.contains("struct ") || text.contains("import SwiftUI") || text.contains("import Foundation")))
+            || (text.contains("struct ") && (text.contains(": Codable") || text.contains(": Decodable") || text.contains(": Encodable") || text.contains(": View") || text.contains(": Identifiable") || text.contains("let ") || text.contains("var ")))
+            || text.contains("import SwiftUI")
+            || text.contains("import Foundation") {
             return "swift"
+        }
+        if text.contains("interface ") && (text.contains("export ") || text.contains(": string") || text.contains(": number") || text.contains(": boolean")) {
+            return "typescript"
         }
         if text.contains("const ") || text.contains("let ") || text.contains("=>") || text.contains("export default") {
             return text.contains(": string") || text.contains("interface ") ? "typescript" : "javascript"

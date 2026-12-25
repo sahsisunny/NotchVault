@@ -615,7 +615,7 @@ export function InspectorSection() {
                 <div>
                   <div className="text-xs font-bold text-slate-900">On-Device Intelligence</div>
                   <div className="text-[11px] text-slate-500">
-                    Smart Title · Explain · Optimize · Redact · Accessibility Check
+                    Smart Title · Explain · Ask AI · Redact · Accessibility Check
                   </div>
                 </div>
               </div>

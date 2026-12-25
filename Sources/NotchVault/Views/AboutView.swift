@@ -18,25 +18,13 @@ private struct MacCompanionApp: Identifiable {
     }
 }
 
-private struct ProjectResourceLink: Identifiable {
-    let id: String
-    let title: String
-    let subtitle: String
-    let detail: String
-    let icon: String
-    let url: String
-}
-
 /// Native macOS About page matching the structured layout:
 /// 1. Hero card (Concept D icon, Website/Releases/GitHub links, 5 compact spec tiles)
 /// 2. Highlights (2x2 clean grid)
-/// 3. Resources & Links (balanced 3x2 grid: landing page, releases, changelog, security, privacy, terms)
-/// 4. More macOS Apps (balanced 3-column equal-height grid with real bundled app icons)
-/// 5. Developer footer bar (Sunny Sahsi + verified links)
+/// 3. More macOS Apps (balanced 3-column equal-height grid with real bundled app icons)
+/// 4. Developer footer bar (Sunny Sahsi + verified links)
 public struct AboutView: View {
     @ObservedObject var store: ClipboardStore
-    var onOpenSettings: () -> Void
-    var onRerunOnboarding: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     private var isLight: Bool { colorScheme == .light }
@@ -67,63 +55,6 @@ public struct AboutView: View {
     private let repoURL = "https://github.com/sahsisunny/NotchVault"
     private let releasesURL = "https://github.com/sahsisunny/NotchVault/releases"
     private let websiteURL = "https://notchvault.sunnysahsi.com"
-    private let changelogURL = "https://notchvault.sunnysahsi.com/changelog"
-    private let securityURL = "https://notchvault.sunnysahsi.com/security"
-    private let privacyURL = "https://notchvault.sunnysahsi.com/privacy"
-    private let termsURL = "https://notchvault.sunnysahsi.com/terms"
-
-    private var resourceLinks: [ProjectResourceLink] {
-        [
-            ProjectResourceLink(
-                id: "landing",
-                title: "Landing Page",
-                subtitle: "notchvault.sunnysahsi.com",
-                detail: "Interactive tour, trailer, and feature demos.",
-                icon: "globe",
-                url: websiteURL
-            ),
-            ProjectResourceLink(
-                id: "releases",
-                title: "GitHub Releases",
-                subtitle: "v\(appVersion) · DMG & ZIP",
-                detail: "Download builds and verify SHA-256 checksums.",
-                icon: "arrow.down.circle",
-                url: releasesURL
-            ),
-            ProjectResourceLink(
-                id: "changelog",
-                title: "Changelog",
-                subtitle: "Release history",
-                detail: "Version notes, fixes, and shipped improvements.",
-                icon: "list.bullet.rectangle",
-                url: changelogURL
-            ),
-            ProjectResourceLink(
-                id: "security",
-                title: "Security",
-                subtitle: "Encryption & Vault",
-                detail: "How AES-256-GCM and Keychain protect secrets.",
-                icon: "lock.shield",
-                url: securityURL
-            ),
-            ProjectResourceLink(
-                id: "privacy",
-                title: "Privacy Policy",
-                subtitle: "notchvault.sunnysahsi.com/privacy",
-                detail: "Zero telemetry, local storage, and app exclusions.",
-                icon: "hand.raised",
-                url: privacyURL
-            ),
-            ProjectResourceLink(
-                id: "terms",
-                title: "Terms & License",
-                subtitle: "notchvault.sunnysahsi.com/terms",
-                detail: "MIT open-source license and distribution terms.",
-                icon: "doc.plaintext",
-                url: termsURL
-            )
-        ]
-    }
 
     private let macApps: [MacCompanionApp] = [
         MacCompanionApp(
@@ -161,14 +92,8 @@ public struct AboutView: View {
         )
     ]
 
-    public init(
-        store: ClipboardStore,
-        onOpenSettings: @escaping () -> Void,
-        onRerunOnboarding: @escaping () -> Void
-    ) {
+    public init(store: ClipboardStore) {
         self.store = store
-        self.onOpenSettings = onOpenSettings
-        self.onRerunOnboarding = onRerunOnboarding
     }
 
     public var body: some View {
@@ -177,8 +102,6 @@ public struct AboutView: View {
                 heroCard
 
                 whatsNewCard
-
-                resourcesLinksSection
 
                 moreMacAppsSection
 
@@ -325,90 +248,13 @@ public struct AboutView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - 3. Resources & Links (Landing Page, Releases, Security, Privacy, Issues)
-    private var resourcesLinksSection: some View {
-        let rows: [[ProjectResourceLink]] = stride(from: 0, to: resourceLinks.count, by: 3).map {
-            Array(resourceLinks[$0..<min($0 + 3, resourceLinks.count)])
-        }
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Resources & Links")
-                    .font(.system(size: 15, weight: .bold))
-                Spacer()
-                Button("Open Releases") {
-                    openExternal(releasesURL)
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(NotchVaultTheme.blue)
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 2)
-
-            Grid(horizontalSpacing: 12, verticalSpacing: 12) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow {
-                        ForEach(row) { link in
-                            resourceLinkCard(link)
-                        }
-                    }
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func resourceLinkCard(_ link: ProjectResourceLink) -> some View {
-        Button {
-            openExternal(link.url)
-        } label: {
-            cardContainer(padding: 13, radius: 12, fillHeight: true) {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack(spacing: 8) {
-                        Image(systemName: link.icon)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(NotchVaultTheme.blue)
-                            .frame(width: 26, height: 26)
-                            .background(NotchVaultTheme.blue.opacity(isLight ? 0.10 : 0.18), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(link.title)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(link.subtitle)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 4)
-
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-
-                    Text(link.detail)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .help("Open \(link.url)")
-    }
-
     private func openExternal(_ rawURL: String) {
         if let url = URL(string: rawURL) {
             NSWorkspace.shared.open(url)
         }
     }
 
-    // MARK: - 4. More macOS Apps (Balanced 3-Column Equal-Height Grid with Real Icons)
+    // MARK: - 3. More macOS Apps (Balanced 3-Column Equal-Height Grid with Real Icons)
     private var moreMacAppsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {

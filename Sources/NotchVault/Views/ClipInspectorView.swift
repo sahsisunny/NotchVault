@@ -19,12 +19,14 @@ public struct ClipInspectorView: View {
 
     @State private var aiInsight: AppleIntelligenceInsight?
     @State private var aiInsightItemID: UUID?
-    @State private var isRunningAI: Bool = false
+    @State private var runningAIItemID: UUID?
+    @State private var runningAIAction: AppleIntelligenceAction?
+    @State private var aiRequestToken: UUID = UUID()
+    @State private var askAIQuestion: String = ""
+    @FocusState private var askAIFocused: Bool
     @State private var showQRPopover: Bool = false
     @State private var jsonViewMode: JSONViewMode = .pretty
-    @State private var generatedModelTitle: String = ""
-    @State private var generatedModelCode: String = ""
-    @State private var showModelSheet: Bool = false
+    @State private var modelSheetPayload: GeneratedModelPayload?
     @State private var showDiffSheet: Bool = false
     @State private var ocrText: String?
     @State private var isExtractingOCR: Bool = false
@@ -97,6 +99,13 @@ public struct ClipInspectorView: View {
             pdfSummary = nil
             isEditingVaultTitle = false
             draftVaultTitle = ""
+            askAIQuestion = ""
+            askAIFocused = false
+            if runningAIItemID != item.id {
+                runningAIItemID = nil
+                runningAIAction = nil
+                aiRequestToken = UUID()
+            }
             loadPDFIfNeeded()
         }
         .onChange(of: item.kind) { _, _ in
@@ -105,10 +114,17 @@ public struct ClipInspectorView: View {
         .onAppear {
             loadPDFIfNeeded()
         }
-        .sheet(isPresented: $showModelSheet) {
-            GeneratedModelSheet(title: generatedModelTitle, code: generatedModelCode) {
-                store.copyToClipboard(generatedModelCode, label: "Copied \(generatedModelTitle)")
-            }
+        .sheet(item: $modelSheetPayload) { payload in
+            GeneratedModelSheet(
+                title: payload.title,
+                code: payload.code,
+                onCopy: {
+                    store.copyToClipboard(payload.code, label: "Copied \(payload.title)")
+                },
+                onSaved: { message in
+                    store.showToast(message)
+                }
+            )
         }
         .sheet(isPresented: $showDiffSheet) {
             ClipDiffSheet(
@@ -219,7 +235,8 @@ public struct ClipInspectorView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
 
-                if !item.allTags.isEmpty {
+                let isAutoTagging = store.categorizingItemIDs.contains(item.id)
+                if !item.allTags.isEmpty || isAutoTagging {
                     HStack(spacing: 6) {
                         ForEach(item.allTags.prefix(4), id: \.self) { tag in
                             HStack(spacing: 3.5) {
@@ -236,8 +253,27 @@ public struct ClipInspectorView: View {
                                     .fill(isLight ? Color.black.opacity(0.055) : Color.white.opacity(0.08))
                             )
                         }
+                        if isAutoTagging {
+                            HStack(spacing: 4) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(NotchVaultTheme.violet)
+                                Text("Tagging…")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(NotchVaultTheme.violet)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(NotchVaultTheme.violet.opacity(isLight ? 0.10 : 0.18))
+                            )
+                            .transition(.opacity)
+                            .accessibilityLabel("Tagging with Apple Intelligence")
+                        }
                     }
                     .padding(.top, 3)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isAutoTagging)
                 }
             }
 
@@ -903,6 +939,7 @@ public struct ClipInspectorView: View {
                     Spacer()
                 }
                 Text(revealedPlaintext ?? (item.maskedPreview ?? "••••••••••••••••"))
+                    .id("\(item.id)-\(revealedPlaintext != nil)")
                     .font(.system(size: 15, weight: .medium, design: .monospaced))
                     .foregroundStyle(revealedPlaintext != nil ? .primary : .secondary)
                     .textSelection(.enabled)
@@ -1718,16 +1755,16 @@ public struct ClipInspectorView: View {
                     quickActionMenu("To Model", icon: "chevron.left.forwardslash.chevron.right", entries: [
                         ActionMenuEntry(title: "To Swift Codable", systemImage: "swift") {
                             if let code = ClipboardIntelligence.jsonToSwiftStruct(item.content) {
-                                generatedModelTitle = "Swift Model"
-                                generatedModelCode = code
-                                showModelSheet = true
+                                modelSheetPayload = GeneratedModelPayload(title: "Swift Model", code: code)
+                            } else {
+                                store.showToast("Could not generate Swift model from this JSON")
                             }
                         },
                         ActionMenuEntry(title: "To TypeScript Interface", systemImage: "curlybraces") {
                             if let code = ClipboardIntelligence.jsonToTypeScript(item.content) {
-                                generatedModelTitle = "TypeScript Interface"
-                                generatedModelCode = code
-                                showModelSheet = true
+                                modelSheetPayload = GeneratedModelPayload(title: "TypeScript Interface", code: code)
+                            } else {
+                                store.showToast("Could not generate TypeScript interface from this JSON")
                             }
                         }
                     ])
@@ -2025,7 +2062,8 @@ public struct ClipInspectorView: View {
     // MARK: - Pastel-Bordered Apple Intelligence Card (Exact Mockup Style!)
     private var appleIntelligenceCard: some View {
         let actions = AppleIntelligenceAction.actions(for: item)
-        let currentInsight = (aiInsightItemID == item.id) ? aiInsight : nil
+        let isRunningCurrentItem = (runningAIItemID == item.id && runningAIAction != nil)
+        let currentInsight = (!isRunningCurrentItem && aiInsightItemID == item.id) ? aiInsight : nil
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 7) {
@@ -2036,8 +2074,22 @@ public struct ClipInspectorView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.primary)
                 Spacer()
-                if isRunningAI && aiInsightItemID == item.id {
-                    ProgressView().controlSize(.small)
+                if isRunningCurrentItem {
+                    HStack(spacing: 5) {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(NotchVaultTheme.violet)
+                        Text("Thinking…")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(NotchVaultTheme.violet)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(NotchVaultTheme.violet.opacity(isLight ? 0.10 : 0.18))
+                    )
+                    .transition(.opacity)
                 } else if item.isVaultSecret {
                     Text("Disabled · Zero AI processing")
                         .font(.caption.weight(.medium))
@@ -2052,83 +2104,100 @@ public struct ClipInspectorView: View {
             } else {
                 HStack(spacing: 8) {
                     ForEach(actions) { action in
+                        let isThisRunning = isRunningCurrentItem && runningAIAction == action
                         Button {
                             runAI(action)
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: action.systemImage)
-                                    .font(.system(size: 11.5))
+                                if isThisRunning {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .tint(NotchVaultTheme.violet)
+                                } else {
+                                    Image(systemName: action.systemImage)
+                                        .font(.system(size: 11.5))
+                                }
                                 Text(action.rawValue)
                                     .font(.system(size: 12, weight: .medium))
                                     .lineLimit(1)
                             }
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(isThisRunning ? NotchVaultTheme.violet : .primary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6.5)
                             .background(
                                 Capsule(style: .continuous)
-                                    .fill(cardBackground)
+                                    .fill(isThisRunning ? NotchVaultTheme.violet.opacity(isLight ? 0.11 : 0.20) : cardBackground)
                             )
                             .overlay(
                                 Capsule(style: .continuous)
-                                    .strokeBorder(cardBorder, lineWidth: 0.7)
+                                    .strokeBorder(
+                                        isThisRunning
+                                            ? AnyShapeStyle(aiGradient.opacity(0.8))
+                                            : AnyShapeStyle(cardBorder),
+                                        lineWidth: isThisRunning ? 1.1 : 0.7
+                                    )
                             )
+                            .opacity(isRunningCurrentItem && !isThisRunning ? 0.55 : 1.0)
                         }
                         .buttonStyle(.plain)
-                        .disabled(isRunningAI)
+                        .disabled(isRunningCurrentItem)
                     }
                     Spacer(minLength: 0)
                 }
 
-                if let insight = currentInsight {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(insight.text)
-                            .font(.callout)
-                            .foregroundStyle(.primary)
-                            .textSelection(.enabled)
+                // Inline "Ask AI" prompt bar grounded on the current clip
+                askAIInputBar(isRunningCurrentItem: isRunningCurrentItem)
 
-                        HStack(spacing: 8) {
-                            Button("Copy") {
-                                store.copyToClipboard(insight.text, label: "Copied AI output")
+                if isRunningCurrentItem, let activeAction = runningAIAction {
+                    AppleIntelligenceLoadingCard(
+                        actionTitle: activeAction.rawValue,
+                        cardBackground: cardBackground,
+                        isLight: isLight,
+                        reduceMotion: reduceMotion || store.settings.reduceMotionOverride
+                    )
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                } else if let insight = currentInsight {
+                    let suggestedCollection: ClipboardCollection? = {
+                        guard insight.action == .classify, let colName = insight.suggestedCollectionName else { return nil }
+                        return store.collections.first(where: { $0.name.caseInsensitiveCompare(colName) == .orderedSame })
+                    }()
+                    AppleIntelligenceResponseCard(
+                        insight: insight,
+                        item: item,
+                        suggestedCollection: suggestedCollection,
+                        cardBackground: cardBackground,
+                        cardBorder: cardBorder,
+                        isLight: isLight,
+                        onCopy: { cleanText in
+                            store.copyToClipboard(cleanText, label: "Copied AI output")
+                        },
+                        onApplyTitle: { cleanText in
+                            store.updateSnippet(item, title: cleanText, content: item.content)
+                        },
+                        onMoveToCollection: { col in
+                            store.assignItem(item, to: col.id)
+                        },
+                        onApplyContent: { cleanText in
+                            let isSwiftModel = (insight.action == .generateModel)
+                            let isTSModel = isSwiftModel && cleanText.contains("export interface ")
+                            store.updateItemContent(
+                                item,
+                                content: cleanText,
+                                label: "Applied \(insight.action.rawValue)",
+                                suggestedKind: isSwiftModel ? .code : nil,
+                                suggestedLanguage: isSwiftModel ? (isTSModel ? "typescript" : "swift") : nil
+                            )
+                            validationMessage = nil
+                            withAnimation(reduceMotion ? nil : NotchVaultMotion.crisp) {
+                                aiInsight = nil
                             }
-                            .nativeGlassButton()
-                            .controlSize(.small)
-
-                            if insight.action == .smartTitle {
-                                Button("Apply Title") {
-                                    store.updateSnippet(item, title: insight.text, content: item.content)
-                                }
-                                .nativeGlassProminentButton()
-                                .controlSize(.small)
+                        },
+                        onDismiss: {
+                            withAnimation(reduceMotion ? nil : NotchVaultMotion.crisp) {
+                                aiInsight = nil
                             }
-
-                            if insight.action == .classify,
-                               let colName = insight.suggestedCollectionName,
-                               let col = store.collections.first(where: { $0.name.caseInsensitiveCompare(colName) == .orderedSame }) {
-                                Button("Move to \(col.name)") {
-                                    store.assignItem(item, to: col.id)
-                                }
-                                .nativeGlassProminentButton()
-                                .controlSize(.small)
-                            }
-
-                            if insight.action.isReplaceableResult && item.kind != .image && item.kind != .fileReference {
-                                Button("Apply") {
-                                    store.updateItemContent(item, content: insight.text, label: "Applied \(insight.action.rawValue)")
-                                }
-                                .nativeGlassProminentButton()
-                                .controlSize(.small)
-                            }
-
-                            Spacer()
-                            Text(insight.usedOnDeviceModel ? "On-Device Model" : "Local Rule")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
                         }
-                    }
-                    .padding(11)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(cardBackground.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    )
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
@@ -2148,6 +2217,7 @@ public struct ClipInspectorView: View {
                 )
         )
         .animation(reduceMotion ? nil : NotchVaultMotion.crisp, value: aiInsight)
+        .animation(reduceMotion ? nil : NotchVaultMotion.crisp, value: runningAIAction)
     }
 
     // MARK: - Bottom Metadata & Privacy Strip
@@ -2256,9 +2326,103 @@ public struct ClipInspectorView: View {
         }
     }
 
-    private func runAI(_ action: AppleIntelligenceAction) {
-        aiInsightItemID = item.id
-        isRunningAI = true
+    private func askAIInputBar(isRunningCurrentItem: Bool) -> some View {
+        let trimmed = askAIQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSend = !trimmed.isEmpty && !isRunningCurrentItem
+        let isThisRunning = isRunningCurrentItem && runningAIAction == .askAI
+
+        return HStack(spacing: 8) {
+            Image(systemName: "bubble.left.and.text.bubble.right")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(askAIFocused || !trimmed.isEmpty ? NotchVaultTheme.violet : .secondary)
+
+            TextField("Ask AI anything about this clip…", text: $askAIQuestion)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.primary)
+                .focused($askAIFocused)
+                .disabled(isRunningCurrentItem)
+                .onSubmit {
+                    guard canSend else { return }
+                    submitAskAI()
+                }
+
+            if !askAIQuestion.isEmpty && !isRunningCurrentItem {
+                Button {
+                    askAIQuestion = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear question")
+            }
+
+            Button {
+                submitAskAI()
+            } label: {
+                Group {
+                    if isThisRunning {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(.white)
+                    } else {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(canSend ? Color.white : Color.secondary.opacity(0.6))
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle()
+                        .fill(
+                            canSend || isThisRunning
+                                ? AnyShapeStyle(aiGradient)
+                                : AnyShapeStyle(Color.primary.opacity(isLight ? 0.07 : 0.10))
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .help("Ask Apple Intelligence about this clip (Return)")
+            .accessibilityLabel("Send question to Apple Intelligence")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(height: 36)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(cardBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    askAIFocused
+                        ? AnyShapeStyle(aiGradient.opacity(0.75))
+                        : AnyShapeStyle(cardBorder),
+                    lineWidth: askAIFocused ? 1.15 : 0.75
+                )
+        )
+    }
+
+    private func submitAskAI() {
+        let q = askAIQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        askAIQuestion = ""
+        askAIFocused = false
+        runAI(.askAI, question: q)
+    }
+
+    private func runAI(_ action: AppleIntelligenceAction, question: String? = nil) {
+        let targetID = item.id
+        let token = UUID()
+        aiRequestToken = token
+        aiInsightItemID = targetID
+        aiInsight = nil
+        runningAIItemID = targetID
+        runningAIAction = action
+
         Task {
             var context: String? = nil
             if item.kind == .image, let img = store.loadImage(for: item) {
@@ -2267,7 +2431,11 @@ public struct ClipInspectorView: View {
                 } else {
                     let extracted = await ClipMediaHelpers.extractText(from: img)
                     context = extracted
-                    if let extracted { await MainActor.run { ocrText = extracted } }
+                    if let extracted {
+                        await MainActor.run {
+                            if aiRequestToken == token { ocrText = extracted }
+                        }
+                    }
                 }
             } else if isPDFItem, let p = item.filePaths?.first {
                 context = pdfSummary?.textSample ?? ClipMediaHelpers.extractPDFText(path: p)
@@ -2277,15 +2445,437 @@ public struct ClipInspectorView: View {
                 for: item,
                 collections: store.visibleCollections,
                 enabled: store.settings.enableAppleIntelligence,
-                extractedContext: context
+                extractedContext: context,
+                customQuestion: question
             )
             await MainActor.run {
-                if aiInsightItemID == item.id {
-                    aiInsight = result
-                }
-                isRunningAI = false
+                guard aiRequestToken == token else { return }
+                aiInsight = result
+                aiInsightItemID = targetID
+                runningAIItemID = nil
+                runningAIAction = nil
             }
         }
+    }
+}
+
+private struct AppleIntelligenceLoadingCard: View {
+    let actionTitle: String
+    let cardBackground: Color
+    let isLight: Bool
+    let reduceMotion: Bool
+
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(NotchVaultTheme.violet)
+                Text("Running \(actionTitle) with Apple Intelligence…")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+                Text("On-Device")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(NotchVaultTheme.violet)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                skeletonBar(widthFraction: 0.92)
+                skeletonBar(widthFraction: 0.74)
+                skeletonBar(widthFraction: 0.48)
+            }
+            .opacity(reduceMotion ? 0.55 : (pulse ? 0.90 : 0.40))
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.85).repeatForever(autoreverses: true),
+                value: pulse
+            )
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardBackground.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(NotchVaultTheme.violet.opacity(isLight ? 0.18 : 0.28), lineWidth: 0.7)
+        )
+        .onAppear {
+            pulse = !reduceMotion
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Running \(actionTitle) with Apple Intelligence on device")
+    }
+
+    private func skeletonBar(widthFraction: CGFloat) -> some View {
+        GeometryReader { geo in
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .fill(NotchVaultTheme.violet.opacity(isLight ? 0.14 : 0.22))
+                .frame(width: max(40, geo.size.width * widthFraction), height: 7)
+        }
+        .frame(height: 7)
+    }
+}
+
+private enum AIResponseBlock: Identifiable {
+    case prose(id: Int, text: String)
+    case code(id: Int, language: String, content: String)
+
+    var id: Int {
+        switch self {
+        case .prose(let id, _), .code(let id, _, _): return id
+        }
+    }
+}
+
+private struct AppleIntelligenceResponseCard: View {
+    let insight: AppleIntelligenceInsight
+    let item: ClipboardItem
+    let suggestedCollection: ClipboardCollection?
+    let cardBackground: Color
+    let cardBorder: Color
+    let isLight: Bool
+    let onCopy: (String) -> Void
+    let onApplyTitle: (String) -> Void
+    let onMoveToCollection: (ClipboardCollection) -> Void
+    let onApplyContent: (String) -> Void
+    let onDismiss: () -> Void
+
+    @State private var didCopy = false
+
+    private var blocks: [AIResponseBlock] {
+        Self.parseBlocks(insight.text)
+    }
+
+    private var singleCodeBlockContent: String? {
+        let codeBlocks = blocks.compactMap { block -> String? in
+            if case .code(_, _, let content) = block { return content }
+            return nil
+        }
+        return codeBlocks.count == 1 ? codeBlocks[0] : nil
+    }
+
+    private var cleanOutput: String {
+        if insight.action == .askAI, let code = singleCodeBlockContent {
+            return code
+        }
+        return Self.stripOuterCodeFence(insight.text)
+    }
+
+    private var applyOutput: String {
+        singleCodeBlockContent ?? cleanOutput
+    }
+
+    private var hasCodeBlock: Bool {
+        blocks.contains {
+            if case .code = $0 { return true }
+            return false
+        }
+    }
+
+    private var showApplyButton: Bool {
+        guard item.kind != .image && item.kind != .fileReference else { return false }
+        if insight.action == .askAI {
+            return hasCodeBlock
+        }
+        return insight.action.isReplaceableResult
+    }
+
+    private var codeSurface: Color {
+        isLight ? Color(hex: "#F4F7FC") : Color(hex: "#0B0F17")
+    }
+
+    private var headerSurface: Color {
+        isLight ? Color(hex: "#F4F7FC") : Color.white.opacity(0.035)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack(spacing: 8) {
+                Image(systemName: insight.action.systemImage)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(NotchVaultTheme.violet)
+                Text(insight.action.rawValue)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                HStack(spacing: 4) {
+                    Image(systemName: insight.usedOnDeviceModel ? "apple.intelligence" : "cpu")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(insight.usedOnDeviceModel ? "On-Device Model" : "Local Rule")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(insight.usedOnDeviceModel ? NotchVaultTheme.violet : .secondary)
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 2.5)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(
+                            insight.usedOnDeviceModel
+                                ? NotchVaultTheme.violet.opacity(isLight ? 0.10 : 0.18)
+                                : Color.primary.opacity(isLight ? 0.055 : 0.09)
+                        )
+                )
+
+                Spacer(minLength: 8)
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 21, height: 21)
+                        .background(
+                            Circle()
+                                .fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.08))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss response")
+                .accessibilityLabel("Dismiss response")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8.5)
+            .background(headerSurface)
+
+            Rectangle()
+                .fill(cardBorder.opacity(0.75))
+                .frame(height: 0.7)
+
+            // Response Content
+            VStack(alignment: .leading, spacing: 10) {
+                if let question = insight.question, !question.isEmpty {
+                    HStack(alignment: .top, spacing: 7) {
+                        Text("Q")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(NotchVaultTheme.violet)
+                            .frame(width: 18, height: 18)
+                            .background(
+                                Circle()
+                                    .fill(NotchVaultTheme.violet.opacity(isLight ? 0.12 : 0.22))
+                            )
+                        Text(question)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isLight ? Color.black.opacity(0.03) : Color.white.opacity(0.04))
+                    )
+                }
+
+                ForEach(blocks) { block in
+                    switch block {
+                    case .prose(_, let text):
+                        Text(text)
+                            .font(.system(size: 12.5))
+                            .lineSpacing(3)
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    case .code(_, let language, let content):
+                        codeBlockView(language: language, content: content)
+                    }
+                }
+            }
+            .padding(12)
+
+            Rectangle()
+                .fill(cardBorder.opacity(0.75))
+                .frame(height: 0.7)
+
+            // Distinct Secondary / Primary Footer Actions
+            HStack(spacing: 8) {
+                Button {
+                    onCopy(cleanOutput)
+                    didCopy = true
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        didCopy = false
+                    }
+                } label: {
+                    HStack(spacing: 5.5) {
+                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(didCopy ? NotchVaultTheme.mint : .secondary)
+                        Text(didCopy ? "Copied" : "Copy")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(didCopy ? NotchVaultTheme.mint : .primary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 29)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(cardBackground)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(didCopy ? NotchVaultTheme.mint.opacity(0.45) : cardBorder, lineWidth: 0.8)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if insight.action == .smartTitle {
+                    primaryActionButton("Apply Title", icon: "tag") {
+                        onApplyTitle(cleanOutput.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'"))))
+                    }
+                }
+
+                if let col = suggestedCollection {
+                    primaryActionButton("Move to \(col.name)", icon: "folder") {
+                        onMoveToCollection(col)
+                    }
+                }
+
+                if showApplyButton {
+                    primaryActionButton("Apply", icon: "arrow.down.doc") {
+                        onApplyContent(applyOutput)
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9.5)
+            .background(headerSurface.opacity(0.7))
+        }
+        .background(cardBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(cardBorder, lineWidth: 0.8)
+        )
+    }
+
+    private func codeBlockView(language: String, content: String) -> some View {
+        let lines = max(1, content.components(separatedBy: .newlines).count)
+        let displayLang = language.isEmpty ? (insight.action == .generateModel ? "swift" : "code") : language
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text(displayLang)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(lines) \(lines == 1 ? "line" : "lines")")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(isLight ? Color.black.opacity(0.035) : Color.white.opacity(0.04))
+
+            Rectangle()
+                .fill(cardBorder.opacity(0.65))
+                .frame(height: 0.6)
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                let syntaxKind: ContentKind = displayLang.lowercased() == "json" ? .json : .code
+                SyntaxCodeView(text: content, kind: syntaxKind, showLineNumbers: true, wrapLines: false, fontSize: 12)
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(codeSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(cardBorder.opacity(0.85), lineWidth: 0.7)
+        )
+    }
+
+    private func primaryActionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5.5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 13)
+            .frame(height: 29)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(NotchVaultTheme.blue)
+            )
+            .shadow(color: NotchVaultTheme.blue.opacity(isLight ? 0.22 : 0.34), radius: 4, y: 1.5)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private static func stripOuterCodeFence(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("```") else { return trimmed }
+        var lines = trimmed.components(separatedBy: .newlines)
+        lines.removeFirst()
+        if let last = lines.last, last.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("```") {
+            lines.removeLast()
+        }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .newlines)
+    }
+
+    private static func parseBlocks(_ raw: String) -> [AIResponseBlock] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.contains("```") {
+            // Highlight bare Swift/TypeScript structs or valid JSON returned without fences
+            if trimmed.hasPrefix("struct ") || trimmed.hasPrefix("export interface ") || trimmed.hasPrefix("public struct ") {
+                let lang = trimmed.hasPrefix("export ") ? "typescript" : "swift"
+                return [.code(id: 0, language: lang, content: trimmed)]
+            }
+            if ClipboardIntelligence.isValidJSON(trimmed) {
+                return [.code(id: 0, language: "json", content: trimmed)]
+            }
+            return [.prose(id: 0, text: trimmed)]
+        }
+
+        var result: [AIResponseBlock] = []
+        var buffer: [String] = []
+        var inCode = false
+        var codeLang = ""
+
+        func flushProse() {
+            let text = buffer.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                result.append(.prose(id: result.count, text: text))
+            }
+            buffer.removeAll()
+        }
+
+        func flushCode() {
+            let text = buffer.joined(separator: "\n").trimmingCharacters(in: .newlines)
+            if !text.isEmpty {
+                result.append(.code(id: result.count, language: codeLang, content: text))
+            }
+            buffer.removeAll()
+            codeLang = ""
+        }
+
+        for line in trimmed.components(separatedBy: .newlines) {
+            let stripped = line.trimmingCharacters(in: .whitespaces)
+            if stripped.hasPrefix("```") {
+                if inCode {
+                    flushCode()
+                    inCode = false
+                } else {
+                    flushProse()
+                    codeLang = String(stripped.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    inCode = true
+                }
+            } else {
+                buffer.append(line)
+            }
+        }
+        if inCode {
+            flushCode()
+        } else {
+            flushProse()
+        }
+        return result.isEmpty ? [.prose(id: 0, text: trimmed)] : result
     }
 }
 
@@ -2373,39 +2963,223 @@ private struct JSONTreeNode: View {
 
 // MARK: - Generated Swift / TypeScript Model Sheet
 
+private struct GeneratedModelPayload: Identifiable {
+    let id = UUID()
+    let title: String
+    let code: String
+}
+
 private struct GeneratedModelSheet: View {
     let title: String
     let code: String
     let onCopy: () -> Void
+    var onSaved: ((String) -> Void)? = nil
+
+    @State private var didCopy = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isLight: Bool { colorScheme == .light }
+    private var isSwift: Bool { title.localizedCaseInsensitiveContains("swift") }
+    private var fileExtension: String { isSwift ? "swift" : "ts" }
+    private var languageLabel: String { isSwift ? "Swift" : "TypeScript" }
+    private var fileName: String { "RootModel.\(fileExtension)" }
+    private var accentColor: Color { isSwift ? Color(hex: "#F97316") : NotchVaultTheme.blue }
+    private var cardBackground: Color { NotchVaultTheme.card(isLight: isLight) }
+    private var cardBorder: Color { NotchVaultTheme.cardBorder(isLight: isLight) }
+
+    private var lineCount: Int {
+        max(1, code.components(separatedBy: .newlines).count)
+    }
+
+    private var typeCount: Int {
+        let token = isSwift ? "struct " : "export interface "
+        return max(1, code.components(separatedBy: token).count - 1)
+    }
+
+    private var typeSummary: String {
+        let noun = isSwift ? (typeCount == 1 ? "struct" : "structs") : (typeCount == 1 ? "interface" : "interfaces")
+        return "Generated from JSON · \(lineCount) lines · \(typeCount) \(noun)"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(title)
-                .font(.title3.weight(.semibold))
-            ScrollView {
-                SyntaxCodeView(text: code, kind: .code, showLineNumbers: true, fontSize: 12)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(height: 280)
-            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
-
-            HStack {
-                Spacer()
-                Button("Close") { dismiss() }
-                    .nativeGlassButton()
-                    .controlSize(.small)
-                Button("Copy Code") {
-                    onCopy()
-                    dismiss()
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(accentColor.opacity(isLight ? 0.12 : 0.20))
+                        .frame(width: 38, height: 38)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(accentColor.opacity(isLight ? 0.22 : 0.34), lineWidth: 0.75)
+                        )
+                    Image(systemName: isSwift ? "swift" : "curlybraces")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(accentColor)
                 }
-                .nativeGlassProminentButton()
-                .controlSize(.small)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.primary)
+                    Text(typeSummary)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            Circle()
+                                .fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.08))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Close (Esc)")
+                .accessibilityLabel("Close")
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
+
+            // Code Card
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(fileName)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.primary.opacity(0.88))
+                    Text(languageLabel)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(accentColor)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(accentColor.opacity(isLight ? 0.11 : 0.18))
+                        )
+                    Spacer()
+                    Text("\(code.count) chars")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8.5)
+                .background(isLight ? Color(hex: "#F4F7FC") : Color.white.opacity(0.035))
+
+                Rectangle()
+                    .fill(cardBorder.opacity(0.8))
+                    .frame(height: 0.75)
+
+                ScrollView([.vertical, .horizontal]) {
+                    SyntaxCodeView(text: code, kind: .code, showLineNumbers: true, fontSize: 12.25)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 310)
+            }
+            .background(cardBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(cardBorder, lineWidth: 0.8)
+            )
+            .padding(.horizontal, 20)
+
+            // Footer
+            HStack(spacing: 9) {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Close")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(cardBackground)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(cardBorder, lineWidth: 0.8)
+                        )
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+
+                Spacer()
+
+                Button {
+                    if ClipMediaHelpers.saveTextAsFile(code, suggestedName: "RootModel", ext: fileExtension) {
+                        onSaved?("Saved \(fileName)")
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.and.arrow.down")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Text("Save .\(fileExtension)…")
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 13)
+                    .frame(height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(cardBackground)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(cardBorder, lineWidth: 0.8)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    onCopy()
+                    didCopy = true
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 280_000_000)
+                        dismiss()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(didCopy ? "Copied" : "Copy Code")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 15)
+                    .frame(height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(didCopy ? NotchVaultTheme.mint : NotchVaultTheme.blue)
+                    )
+                    .shadow(
+                        color: (didCopy ? NotchVaultTheme.mint : NotchVaultTheme.blue).opacity(isLight ? 0.25 : 0.35),
+                        radius: 5,
+                        y: 1.5
+                    )
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 16)
         }
-        .padding(20)
-        .frame(width: 520)
+        .background(NotchVaultTheme.canvas(isLight: isLight))
+        .frame(width: 580)
     }
 }
 

@@ -57,12 +57,10 @@ public enum NotchVaultAppIcon {
 
 public struct NotchVaultPrismBadge: View {
     var size: CGFloat = 24
-    var pulseTrigger: Bool = false
     var tint: Color? = nil
 
-    public init(size: CGFloat = 24, pulseTrigger: Bool = false, tint: Color? = nil) {
+    public init(size: CGFloat = 24, tint: Color? = nil) {
         self.size = size
-        self.pulseTrigger = pulseTrigger
         self.tint = tint
     }
 
@@ -223,20 +221,17 @@ public struct HighlightedText: View {
 public struct HeroEmptyStateView: View {
     let title: String
     let message: String
-    var show3D: Bool = false
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
 
     public init(
         title: String,
         message: String,
-        show3D: Bool = false,
         actionTitle: String? = nil,
         action: (() -> Void)? = nil
     ) {
         self.title = title
         self.message = message
-        self.show3D = show3D
         self.actionTitle = actionTitle
         self.action = action
     }
