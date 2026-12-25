@@ -8,9 +8,34 @@ public enum NotchVaultAppIcon {
     @MainActor
     public static let nsImage: NSImage? = loadIcon(named: "AppIcon", fallbackRelativePath: "Resources/AppIcon-1024.png")
 
-    public static func bundledIcon(named resourceName: String, bundleIdentifier: String? = nil) -> NSImage? {
-        if let url = Bundle.module.url(forResource: resourceName, withExtension: "png"),
+    private static let resourceBundleName = "NotchVault_NotchVault.bundle"
+
+    /// Resolves PNG assets across `.app/Contents/Resources/` and SwiftPM CLI builds
+    /// without calling `Bundle.module`. SwiftPM 6.0/6.1 generates an executable accessor
+    /// that omits `Bundle.main.resourceURL` and traps with `fatalError` once moved off
+    /// the build host.
+    private static func bundledPNG(named resourceName: String) -> NSImage? {
+        let candidateBundles: [URL?] = [
+            Bundle.main.resourceURL?.appendingPathComponent(resourceBundleName),
+            Bundle.main.bundleURL.appendingPathComponent(resourceBundleName),
+            Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent(resourceBundleName),
+        ]
+        for case let bundleURL? in candidateBundles {
+            if let bundle = Bundle(url: bundleURL),
+               let url = bundle.url(forResource: resourceName, withExtension: "png"),
+               let img = NSImage(contentsOf: url) {
+                return img
+            }
+        }
+        if let url = Bundle.main.url(forResource: resourceName, withExtension: "png"),
            let img = NSImage(contentsOf: url) {
+            return img
+        }
+        return nil
+    }
+
+    public static func bundledIcon(named resourceName: String, bundleIdentifier: String? = nil) -> NSImage? {
+        if let img = bundledPNG(named: resourceName) {
             return img
         }
         if let bundleIdentifier,
@@ -21,8 +46,7 @@ public enum NotchVaultAppIcon {
     }
 
     private static func loadIcon(named resourceName: String, fallbackRelativePath: String) -> NSImage? {
-        if let url = Bundle.module.url(forResource: resourceName, withExtension: "png"),
-           let img = NSImage(contentsOf: url) {
+        if let img = bundledPNG(named: resourceName) {
             return img
         }
         let repoFallback = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)

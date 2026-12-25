@@ -39,8 +39,24 @@ if [[ -f "${ROOT_DIR}/Resources/AppIcon.icns" ]]; then
     cp "${ROOT_DIR}/Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
 fi
 
-if [[ -d "${RESOURCE_BUNDLE}" ]]; then
-    cp -R "${RESOURCE_BUNDLE}" "${RESOURCES_DIR}/"
+if [[ ! -d "${RESOURCE_BUNDLE}" ]]; then
+    echo "error: resource bundle not found at ${RESOURCE_BUNDLE}" >&2
+    exit 1
+fi
+cp -R "${RESOURCE_BUNDLE}" "${RESOURCES_DIR}/"
+
+COPIED_BUNDLE="${RESOURCES_DIR}/${APP_NAME}_${APP_NAME}.bundle"
+for required_asset in AppIcon.png DevDockIcon.png FolderMintIcon.png ReclaimIcon.png; do
+    if [[ ! -f "${COPIED_BUNDLE}/${required_asset}" && ! -f "${COPIED_BUNDLE}/Contents/Resources/${required_asset}" ]]; then
+        echo "error: missing required bundled asset ${required_asset}" >&2
+        exit 1
+    fi
+done
+
+echo "==> Checking binary does not link SwiftPM's crashing Bundle.module accessor..."
+if strings "${MACOS_DIR}/${APP_NAME}" | grep -Eq "could not load resource bundle: from |unable to find bundle named ${APP_NAME}_${APP_NAME}"; then
+    echo "error: packaged executable references SwiftPM's Bundle.module accessor; load resources via Bundle.main.resourceURL instead" >&2
+    exit 1
 fi
 
 echo "==> Signing (${SIGN_IDENTITY})..."
