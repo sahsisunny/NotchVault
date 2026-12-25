@@ -57,6 +57,9 @@ export async function SiteFooter() {
           <Link href="/privacy" className="hover:text-[#2563EB]">
             Privacy
           </Link>
+          <Link href="/terms" className="hover:text-[#2563EB]">
+            Terms
+          </Link>
           <Link href="/changelog" className="hover:text-[#2563EB]">
             Changelog
           </Link>
