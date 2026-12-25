@@ -1,0 +1,24 @@
+# Security Policy
+
+## Local-First Architecture
+
+- **No network access:** NotchVault performs zero cloud uploads, telemetry, or remote API calls.
+- **Storage:** History, collections, settings, and images are saved locally in `~/Library/Application Support/NotchVault`.
+- **Secrets Vault:** Detected credentials and manually added secrets are encrypted with **AES-256-GCM** using a 256-bit symmetric key stored in macOS Keychain under `com.notchvault.clipboard.vault` with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`.
+- **Zero AI processing on Vault items:** Encrypted secrets are excluded from on-device tagging, categorization, and inspection helpers.
+- **Reveal & Copy Safety:** Secret previews are masked by default; reveal requires Touch ID / device authentication, and copying a secret schedules a 30-second clipboard auto-clear.
+- **JWT Decoding Notice:** JWT inspection decodes Base64URL header/payload fields locally for readability only and does **not** verify cryptographic signatures.
+
+## Reporting a Vulnerability
+
+If you discover a security issue, please avoid opening a public issue containing sensitive exploit details. Contact the maintainer directly via [sunnysahsi.com](https://sunnysahsi.com) or privately through [GitHub](https://github.com/sahsisunny) with:
+
+- A brief description of the issue and affected area.
+- Steps to reproduce.
+- Any suggested fix (optional).
+
+## Supported Versions
+
+| Version | Supported |
+| ------- | --------- |
+| 1.0.x   | Yes       |

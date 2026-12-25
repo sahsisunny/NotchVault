@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:clipboard}",
+            "name": "Debug NotchVault",
+            "target": "NotchVault",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug NotchVault"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:clipboard}",
+            "name": "Release NotchVault",
+            "target": "NotchVault",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release NotchVault"
+        }
+    ]
+}
