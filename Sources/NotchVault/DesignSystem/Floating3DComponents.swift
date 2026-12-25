@@ -5,6 +5,7 @@ import NotchVaultCore
 // MARK: - Bundled App Icon Loader
 
 public enum NotchVaultAppIcon {
+    @MainActor
     public static let nsImage: NSImage? = loadIcon(named: "AppIcon", fallbackRelativePath: "Resources/AppIcon-1024.png")
 
     public static func bundledIcon(named resourceName: String, bundleIdentifier: String? = nil) -> NSImage? {

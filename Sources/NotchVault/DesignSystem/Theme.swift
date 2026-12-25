@@ -154,6 +154,7 @@ public struct LiquidGlassSurface<S: InsettableShape>: ViewModifier {
     var shadowY: CGFloat = 6
 
     public func body(content: Content) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
                 .glassEffect(
@@ -175,23 +176,30 @@ public struct LiquidGlassSurface<S: InsettableShape>: ViewModifier {
                     y: shadowY
                 )
         } else {
-            content
-                .background(shape.fill(.ultraThinMaterial))
-                .overlay(
-                    shape.strokeBorder(
-                        highlighted
-                            ? AnyShapeStyle(Color.accentColor.opacity(0.65))
-                            : AnyShapeStyle(NotchVaultTheme.specularStroke),
-                        lineWidth: highlighted ? 1.15 : 0.75
-                    )
-                )
-                .shadow(
-                    color: Color.black.opacity(highlighted ? 0.32 : 0.22),
-                    radius: shadowRadius,
-                    x: 0,
-                    y: shadowY
-                )
+            fallbackSurface(content)
         }
+        #else
+        fallbackSurface(content)
+        #endif
+    }
+
+    private func fallbackSurface(_ content: Content) -> some View {
+        content
+            .background(shape.fill(.ultraThinMaterial))
+            .overlay(
+                shape.strokeBorder(
+                    highlighted
+                        ? AnyShapeStyle(Color.accentColor.opacity(0.65))
+                        : AnyShapeStyle(NotchVaultTheme.specularStroke),
+                    lineWidth: highlighted ? 1.15 : 0.75
+                )
+            )
+            .shadow(
+                color: Color.black.opacity(highlighted ? 0.32 : 0.22),
+                radius: shadowRadius,
+                x: 0,
+                y: shadowY
+            )
     }
 }
 
@@ -247,21 +255,29 @@ public extension View {
     /// Native macOS 26+ Liquid Glass button style with clean fallback on macOS 14–15.
     @ViewBuilder
     func nativeGlassButton() -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.buttonStyle(.glass)
         } else {
             self.buttonStyle(.bordered)
         }
+        #else
+        self.buttonStyle(.bordered)
+        #endif
     }
 
     /// Native macOS 26+ prominent tinted Liquid Glass button style with clean fallback on macOS 14–15.
     @ViewBuilder
     func nativeGlassProminentButton() -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self.buttonStyle(.glassProminent)
         } else {
             self.buttonStyle(.borderedProminent)
         }
+        #else
+        self.buttonStyle(.borderedProminent)
+        #endif
     }
 
     /// Native interactive Liquid Glass pill/chip with optional tint & morph ID.
@@ -272,6 +288,7 @@ public extension View {
         morphID: String? = nil,
         namespace: Namespace.ID? = nil
     ) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             let base = self.glassEffect(
                 isActive ? .regular.tint(tint.opacity(0.38)).interactive() : .regular.interactive(),
@@ -292,12 +309,23 @@ public extension View {
                     .strokeBorder(isActive ? tint.opacity(0.45) : Color.primary.opacity(0.10), lineWidth: 0.65)
             )
         }
+        #else
+        self.background(
+            Capsule(style: .continuous)
+                .fill(isActive ? tint.opacity(0.22) : Color.primary.opacity(0.06))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(isActive ? tint.opacity(0.45) : Color.primary.opacity(0.10), lineWidth: 0.65)
+        )
+        #endif
     }
 
     /// Subtle Liquid Glass container for text inputs & search bars.
     @ViewBuilder
     func glassInputField(cornerRadius: CGFloat = 12) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             self
                 .glassEffect(.regular.interactive(), in: shape)
@@ -311,6 +339,13 @@ public extension View {
                     shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
                 )
         }
+        #else
+        self
+            .background(shape.fill(.ultraThinMaterial))
+            .overlay(
+                shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.7)
+            )
+        #endif
     }
 }
 
@@ -326,6 +361,7 @@ public struct GlassGroup<Content: View>: View {
     }
 
     public var body: some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             GlassEffectContainer(spacing: spacing) {
                 content()
@@ -333,6 +369,9 @@ public struct GlassGroup<Content: View>: View {
         } else {
             content()
         }
+        #else
+        content()
+        #endif
     }
 }
 

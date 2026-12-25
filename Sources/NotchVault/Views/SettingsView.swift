@@ -2484,104 +2484,20 @@ public struct SettingsView: View {
         let badgeText = activePresetTitle.map { "\($0) Preset Preview" } ?? "Custom Size Preview"
 
         return ZStack(alignment: .bottom) {
-            // Centered MacBook lid + scaled notch blueprint
-            UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 12)
-                .fill(Color.black)
-                .frame(width: lidW, height: lidH)
-                .overlay(alignment: .bottom) {
-                    UnevenRoundedRectangle(topLeadingRadius: 7.5, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 7.5)
-                        .fill(NotchVaultTheme.brandGradient)
-                        .frame(width: screenW, height: screenH)
-                        .overlay(alignment: .top) {
-                            NotchShape(topShoulderRadius: 4, bottomCornerRadius: 6.5)
-                                .fill(Color.white.opacity(0.32))
-                                .frame(width: outlineW, height: outlineH)
-                                .overlay(
-                                    NotchShape(topShoulderRadius: 4, bottomCornerRadius: 6.5)
-                                        .strokeBorder(Color.white.opacity(0.88), lineWidth: 1.0)
-                                )
-                                .overlay(alignment: .top) {
-                                    UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 4, bottomTrailingRadius: 4, topTrailingRadius: 0)
-                                        .fill(Color.black)
-                                        .frame(width: 48, height: 10)
-                                }
-                                // Top horizontal width annotation aligned precisely to outlineW
-                                .overlay(alignment: .top) {
-                                    VStack(spacing: 0) {
-                                        HStack(spacing: 4) {
-                                            blueprintTick(vertical: true, color: blueprintInk)
-                                            blueprintHorizontalLine(color: blueprintInk)
-                                            Text("← \(widthInt) pt →")
-                                                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                                                .foregroundStyle(blueprintText)
-                                                .fixedSize()
-                                            blueprintHorizontalLine(color: blueprintInk)
-                                            blueprintTick(vertical: true, color: blueprintInk)
-                                        }
-                                        .frame(width: outlineW, height: 14)
-
-                                        HStack {
-                                            dashedVerticalSegment(height: 15, color: blueprintInk)
-                                            Spacer()
-                                            dashedVerticalSegment(height: 15, color: blueprintInk)
-                                        }
-                                        .frame(width: outlineW)
-                                    }
-                                    .offset(y: -29)
-                                }
-                                // Right vertical height annotation aligned precisely to outlineH
-                                .overlay(alignment: .topTrailing) {
-                                    let extWidth = ((lidW - outlineW) / 2) + 14
-                                    let labelSpace: CGFloat = 68
-                                    HStack(spacing: 4) {
-                                        VStack(spacing: 0) {
-                                            dashedHorizontalSegment(width: extWidth, color: blueprintInk)
-                                            Spacer(minLength: 0)
-                                            dashedHorizontalSegment(width: extWidth, color: blueprintInk)
-                                        }
-                                        .frame(width: extWidth, height: outlineH)
-
-                                        HStack(spacing: 4) {
-                                            VStack(spacing: 0) {
-                                                blueprintTick(vertical: false, color: blueprintInk)
-                                                Rectangle()
-                                                    .fill(blueprintInk)
-                                                    .frame(width: 0.9)
-                                                blueprintTick(vertical: false, color: blueprintInk)
-                                            }
-                                            .frame(width: 7, height: outlineH)
-
-                                            Text("↕ \(heightInt) pt")
-                                                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                                                .foregroundStyle(blueprintText)
-                                                .fixedSize()
-                                        }
-                                        .frame(width: labelSpace, alignment: .leading)
-                                    }
-                                    .offset(x: extWidth + labelSpace + 4)
-                                }
-                                .animation(.easeOut(duration: 0.12), value: store.settings.notchExpandedWidth)
-                                .animation(.easeOut(duration: 0.12), value: store.settings.notchExpandedHeight)
-                        }
-                }
-                .overlay(alignment: .topTrailing) {
-                    Color.clear.frame(width: 0, height: bezelTop)
-                }
-
-            // Bottom-right preset / custom preview pill badge
-            HStack {
-                Spacer()
-                Text(badgeText)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(cardBackground))
-                    .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.7))
-                    .shadow(color: Color.black.opacity(isLight ? 0.05 : 0.25), radius: 4, y: 1)
-                    .padding(.trailing, 12)
-                    .padding(.bottom, 10)
-            }
+            miniNotchBlueprint(
+                lidW: lidW,
+                lidH: lidH,
+                screenW: screenW,
+                screenH: screenH,
+                bezelTop: bezelTop,
+                outlineW: outlineW,
+                outlineH: outlineH,
+                widthInt: widthInt,
+                heightInt: heightInt,
+                blueprintInk: blueprintInk,
+                blueprintText: blueprintText
+            )
+            miniNotchPreviewBadge(text: badgeText)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 122)
@@ -2594,6 +2510,150 @@ public struct SettingsView: View {
                 .strokeBorder(cardBorder.opacity(0.75), lineWidth: 0.7)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func miniNotchBlueprint(
+        lidW: CGFloat,
+        lidH: CGFloat,
+        screenW: CGFloat,
+        screenH: CGFloat,
+        bezelTop: CGFloat,
+        outlineW: CGFloat,
+        outlineH: CGFloat,
+        widthInt: Int,
+        heightInt: Int,
+        blueprintInk: Color,
+        blueprintText: Color
+    ) -> some View {
+        let lidShape = UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 12)
+        let screenShape = UnevenRoundedRectangle(topLeadingRadius: 7.5, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 7.5)
+        let notchOutline = NotchShape(topShoulderRadius: 4, bottomCornerRadius: 6.5)
+
+        return lidShape
+            .fill(Color.black)
+            .frame(width: lidW, height: lidH)
+            .overlay(alignment: .bottom) {
+                screenShape
+                    .fill(NotchVaultTheme.brandGradient)
+                    .frame(width: screenW, height: screenH)
+                    .overlay(alignment: .top) {
+                        notchOutline
+                            .fill(Color.white.opacity(0.32))
+                            .frame(width: outlineW, height: outlineH)
+                            .overlay(notchOutline.strokeBorder(Color.white.opacity(0.88), lineWidth: 1.0))
+                            .overlay(alignment: .top) {
+                                UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 4, bottomTrailingRadius: 4, topTrailingRadius: 0)
+                                    .fill(Color.black)
+                                    .frame(width: 48, height: 10)
+                            }
+                            .overlay(alignment: .top) {
+                                miniNotchWidthAnnotation(
+                                    outlineW: outlineW,
+                                    widthInt: widthInt,
+                                    color: blueprintInk,
+                                    textColor: blueprintText
+                                )
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                miniNotchHeightAnnotation(
+                                    lidW: lidW,
+                                    outlineW: outlineW,
+                                    outlineH: outlineH,
+                                    heightInt: heightInt,
+                                    color: blueprintInk,
+                                    textColor: blueprintText
+                                )
+                            }
+                            .animation(.easeOut(duration: 0.12), value: store.settings.notchExpandedWidth)
+                            .animation(.easeOut(duration: 0.12), value: store.settings.notchExpandedHeight)
+                    }
+            }
+            .overlay(alignment: .topTrailing) {
+                Color.clear.frame(width: 0, height: bezelTop)
+            }
+    }
+
+    private func miniNotchWidthAnnotation(
+        outlineW: CGFloat,
+        widthInt: Int,
+        color: Color,
+        textColor: Color
+    ) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                blueprintTick(vertical: true, color: color)
+                blueprintHorizontalLine(color: color)
+                Text("← \(widthInt) pt →")
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(textColor)
+                    .fixedSize()
+                blueprintHorizontalLine(color: color)
+                blueprintTick(vertical: true, color: color)
+            }
+            .frame(width: outlineW, height: 14)
+
+            HStack {
+                dashedVerticalSegment(height: 15, color: color)
+                Spacer()
+                dashedVerticalSegment(height: 15, color: color)
+            }
+            .frame(width: outlineW)
+        }
+        .offset(y: -29)
+    }
+
+    private func miniNotchHeightAnnotation(
+        lidW: CGFloat,
+        outlineW: CGFloat,
+        outlineH: CGFloat,
+        heightInt: Int,
+        color: Color,
+        textColor: Color
+    ) -> some View {
+        let extWidth = ((lidW - outlineW) / 2) + 14
+        let labelSpace: CGFloat = 68
+        return HStack(spacing: 4) {
+            VStack(spacing: 0) {
+                dashedHorizontalSegment(width: extWidth, color: color)
+                Spacer(minLength: 0)
+                dashedHorizontalSegment(width: extWidth, color: color)
+            }
+            .frame(width: extWidth, height: outlineH)
+
+            HStack(spacing: 4) {
+                VStack(spacing: 0) {
+                    blueprintTick(vertical: false, color: color)
+                    Rectangle()
+                        .fill(color)
+                        .frame(width: 0.9)
+                    blueprintTick(vertical: false, color: color)
+                }
+                .frame(width: 7, height: outlineH)
+
+                Text("↕ \(heightInt) pt")
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(textColor)
+                    .fixedSize()
+            }
+            .frame(width: labelSpace, alignment: .leading)
+        }
+        .offset(x: extWidth + labelSpace + 4)
+    }
+
+    private func miniNotchPreviewBadge(text: String) -> some View {
+        HStack {
+            Spacer()
+            Text(text)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(cardBackground))
+                .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.7))
+                .shadow(color: Color.black.opacity(isLight ? 0.05 : 0.25), radius: 4, y: 1)
+                .padding(.trailing, 12)
+                .padding(.bottom, 10)
+        }
     }
 
     private func blueprintTick(vertical: Bool, color: Color) -> some View {

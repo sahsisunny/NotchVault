@@ -173,6 +173,7 @@ public struct WorkspaceView: View {
     // MARK: - Unified macOS Toolbar (Right-Aligned Corner Controls Only)
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             ToolbarSpacer(.flexible)
             ToolbarItem(placement: .primaryAction) {
@@ -184,6 +185,11 @@ public struct WorkspaceView: View {
                 headerRightPills
             }
         }
+        #else
+        ToolbarItemGroup(placement: .primaryAction) {
+            headerRightPills
+        }
+        #endif
     }
 
     private var headerRightPills: some View {
