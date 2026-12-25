@@ -39,6 +39,9 @@ export async function SiteFooter() {
         </div>
 
         <nav aria-label="Footer" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] font-medium">
+          <Link href="/#videos" className="hover:text-[#2563EB]">
+            Demos
+          </Link>
           <Link href="/#motion" className="hover:text-[#2563EB]">
             Notch FX
           </Link>

@@ -1,4 +1,5 @@
 import { HeroNotchStage } from "@/components/HeroNotchStage";
+import { VideoShowcaseSection } from "@/components/VideoShowcaseSection";
 import { NotchStudioSection } from "@/components/NotchStudioSection";
 import { VaultSection } from "@/components/VaultSection";
 import { InspectorSection } from "@/components/InspectorSection";
@@ -11,6 +12,7 @@ import { getLatestRelease } from "@/lib/github-release";
 import {
   buildFaqJsonLd,
   buildSoftwareJsonLd,
+  buildVideosJsonLd,
   buildWebsiteJsonLd,
 } from "@/lib/seo";
 
@@ -19,17 +21,27 @@ export default async function HomePage() {
   const softwareSchema = buildSoftwareJsonLd(release);
   const faqSchema = buildFaqJsonLd();
   const websiteSchema = buildWebsiteJsonLd();
+  const videoSchemas = buildVideosJsonLd();
 
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify([softwareSchema, websiteSchema, faqSchema]),
+          __html: JSON.stringify([
+            softwareSchema,
+            websiteSchema,
+            faqSchema,
+            ...videoSchemas,
+          ]),
         }}
       />
 
       <HeroNotchStage version={release.version} isLiveRelease={release.isLive} />
+
+      <div className="below-fold-section">
+        <VideoShowcaseSection />
+      </div>
 
       <div className="below-fold-section">
         <NotchStudioSection />

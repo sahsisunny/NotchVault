@@ -97,3 +97,31 @@ export function buildWebsiteJsonLd() {
     },
   };
 }
+
+export function buildVideosJsonLd() {
+  const uploadDate = `${RELEASE_DATE}T00:00:00Z`;
+  return [
+    {
+      "@context": "https://schema.org",
+      "@type": "VideoObject",
+      name: "NotchVault Launch Trailer",
+      description:
+        "71-second launch trailer showcasing the MacBook notch clipboard shelf, Aurora & Contour capture FX, AES-256-GCM Secrets Vault with Touch ID, Type-Aware Inspector, and Particle Vanish.",
+      thumbnailUrl: `${SITE_URL}/videos/trailer-poster.jpg`,
+      contentUrl: `${SITE_URL}/videos/notchvault-trailer.mp4`,
+      uploadDate,
+      duration: "PT1M11S",
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "VideoObject",
+      name: "NotchVault Detailed Feature Walkthrough",
+      description:
+        "4-minute narrated walkthrough covering every NotchVault v1.0.0 feature with sample data: notch presets, 5 opening physics, 4 capture FX, AES-256-GCM Vault, 19 content types, OCR, Particle Vanish, Quick Popup, Workspace profiles, shortcuts, and sound cues.",
+      thumbnailUrl: `${SITE_URL}/videos/detailed-poster.jpg`,
+      contentUrl: `${SITE_URL}/videos/notchvault-detailed-demo.mp4`,
+      uploadDate,
+      duration: "PT4M32S",
+    },
+  ];
+}

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { APP_VERSION } from "@/lib/data";
 import { CAPTURE_PALETTES, CaptureFxCanvas } from "./CaptureFxCanvas";
+import { useVideoExperience } from "./VideoProvider";
 
 interface HeroClipEvent {
   id: string;
@@ -101,6 +102,7 @@ export function HeroNotchStage({
   const [autoPlay, setAutoPlay] = useState(true);
   const [fxTrigger, setFxTrigger] = useState(1);
   const [flyingId, setFlyingId] = useState<string | null>(null);
+  const { openModal } = useVideoExperience();
   const screenRef = useRef<HTMLDivElement | null>(null);
   const [screenWidth, setScreenWidth] = useState(860);
 
@@ -200,9 +202,17 @@ export function HeroNotchStage({
               <Download size={16} aria-hidden="true" />
               <span>Download for macOS</span>
             </a>
+            <button
+              type="button"
+              onClick={() => openModal("trailer")}
+              className="inline-flex h-12 items-center gap-2 rounded-full border border-slate-300/90 bg-white px-5 text-sm font-semibold text-slate-800 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#2563EB]/40 hover:text-[#2563EB]"
+            >
+              <Play size={14} fill="currentColor" aria-hidden="true" />
+              <span>Watch Trailer</span>
+            </button>
             <a
               href="#motion"
-              className="inline-flex h-12 items-center gap-2 rounded-full border border-slate-300/90 bg-white px-6 text-sm font-semibold text-slate-800 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#2563EB]/40 hover:text-[#2563EB]"
+              className="inline-flex h-12 items-center gap-2 rounded-full border border-slate-300/90 bg-white/75 px-5 text-sm font-semibold text-slate-700 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[#2563EB]/40 hover:text-[#2563EB]"
             >
               <span>Try the Notch</span>
               <ArrowDown size={15} aria-hidden="true" />

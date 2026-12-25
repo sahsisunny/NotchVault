@@ -472,3 +472,29 @@ export const SYSTEM_SHORTCUT_CONFLICTS: Record<string, string> = {
   "⌘⇧4": "Conflicts with Screenshot Selection (⌘⇧4)",
   "⌘⇧5": "Conflicts with Screenshot Toolbar (⌘⇧5)",
 };
+
+export type VideoKind = "trailer" | "detailed";
+
+export interface VideoChapter {
+  id: string;
+  label: string;
+  time: number;
+  display: string;
+}
+
+export const DETAILED_VIDEO_CHAPTERS: VideoChapter[] = [
+  { id: "d_intro", label: "Intro", time: 0, display: "0:00" },
+  { id: "d_shelf", label: "Notch Shelf", time: 17, display: "0:17" },
+  { id: "d_presets", label: "Dimensions", time: 35, display: "0:35" },
+  { id: "d_open_anims", label: "Opening Physics", time: 51, display: "0:51" },
+  { id: "d_capture_fx", label: "Capture FX", time: 65, display: "1:05" },
+  { id: "d_vault", label: "Secrets Vault", time: 83, display: "1:23" },
+  { id: "d_inspector_json", label: "JSON & Code", time: 112, display: "1:52" },
+  { id: "d_inspector_web", label: "JWT, URL & Base64", time: 131, display: "2:11" },
+  { id: "d_inspector_media", label: "Color, OCR & PDF", time: 155, display: "2:35" },
+  { id: "d_vanish", label: "Particle Vanish", time: 179, display: "2:59" },
+  { id: "d_popup", label: "Quick Popup", time: 195, display: "3:15" },
+  { id: "d_workspace", label: "Workspace", time: 213, display: "3:33" },
+  { id: "d_craft", label: "System Craft", time: 233, display: "3:53" },
+  { id: "d_outro", label: "Get Started", time: 256, display: "4:16" },
+];

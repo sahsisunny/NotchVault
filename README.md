@@ -2,7 +2,7 @@
 
 A local-first, native macOS clipboard manager and AES-256-GCM encrypted secrets vault built around the MacBook notch.
 
-**Version:** `1.0.0` · **License:** [MIT](LICENSE) · **Dependencies:** Zero third-party dependencies · **Website:** [notchvault.sunnysahsi.com](https://notchvault.sunnysahsi.com) · **Repo:** [github.com/sahsisunny/NotchVault](https://github.com/sahsisunny/NotchVault)
+**Version:** `1.0.0` · **License:** [MIT](LICENSE) · **Dependencies:** Zero third-party dependencies · **Website:** [notchvault.sunnysahsi.com](https://notchvault.sunnysahsi.com) · **Demos:** [Trailer & Walkthrough](https://notchvault.sunnysahsi.com/#videos) · **Repo:** [github.com/sahsisunny/NotchVault](https://github.com/sahsisunny/NotchVault)
 
 ## Highlights
 

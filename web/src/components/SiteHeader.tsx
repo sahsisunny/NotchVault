@@ -484,6 +484,7 @@ export function SiteHeader() {
           >
             <ul className="space-y-1 text-sm font-medium text-slate-800">
               {[
+                { href: "/#videos", label: "Trailer & Walkthrough" },
                 { href: "/#motion", label: "Notch FX Studio" },
                 { href: "/#vault", label: "Secrets Vault" },
                 { href: "/#inspector", label: "Type Inspector" },

@@ -4,6 +4,8 @@ import "./globals.css";
 import { MotionProvider } from "@/components/MotionProvider";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
+import { VideoProvider } from "@/components/VideoProvider";
+import { TrailerOverlay } from "@/components/TrailerOverlay";
 import { CREATOR_NAME, CREATOR_URL } from "@/lib/data";
 import { SITE_NAME, SITE_TAGLINE, SITE_URL } from "@/lib/seo";
 
@@ -100,11 +102,14 @@ export default function RootLayout({
           Skip to main content
         </a>
         <MotionProvider>
-          <SiteHeader />
-          <main id="main-content" tabIndex={-1} className="focus:outline-none">
-            {children}
-          </main>
-          <SiteFooter />
+          <VideoProvider>
+            <SiteHeader />
+            <main id="main-content" tabIndex={-1} className="focus:outline-none">
+              {children}
+            </main>
+            <SiteFooter />
+            <TrailerOverlay />
+          </VideoProvider>
         </MotionProvider>
       </body>
     </html>
