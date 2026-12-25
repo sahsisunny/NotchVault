@@ -259,7 +259,7 @@ export function InspectorSection() {
                           </span>
                           <span className="font-mono text-[11px] text-slate-500">5 keys</span>
                         </div>
-                        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
+                        <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
                           {(["pretty", "tree", "ts", "swift"] as const).map((m) => (
                             <button
                               key={m}

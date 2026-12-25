@@ -44,7 +44,7 @@ export function WorkspaceSection() {
   return (
     <section
       id="workspace"
-      className="bg-porcelain-grid scroll-mt-14 px-4 py-20 sm:px-6 lg:px-8 lg:py-28"
+      className="bg-porcelain-grid scroll-mt-14 overflow-x-clip px-4 py-20 sm:px-6 lg:px-8 lg:py-28"
     >
       <div className="mx-auto max-w-6xl">
         {/* Heading */}
@@ -126,7 +126,7 @@ export function WorkspaceSection() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -10, scale: 0.99 }}
               transition={{ duration: 0.25 }}
-              className="nv-card-light mx-auto grid max-w-5xl overflow-hidden rounded-[26px] md:grid-cols-[216px_1fr]"
+              className="nv-card-light mx-auto grid max-w-5xl overflow-hidden rounded-[26px] md:grid-cols-[216px_minmax(0,1fr)]"
             >
               {/* Authentic macOS Sidebar */}
               <aside
@@ -332,7 +332,7 @@ export function WorkspaceSection() {
               </div>
 
               {/* Split Pane List + Live Preview */}
-              <div className="grid border-t border-white/10 md:grid-cols-[320px_1fr]">
+              <div className="grid border-t border-white/10 md:grid-cols-[320px_minmax(0,1fr)]">
                 <div className="max-h-[280px] space-y-1 overflow-y-auto border-b border-white/10 p-3 md:border-b-0 md:border-r">
                   {filteredClips.length === 0 ? (
                     <p className="py-10 text-center text-xs text-slate-400">

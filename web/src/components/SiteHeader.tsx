@@ -68,7 +68,7 @@ export function SiteHeader() {
     <header className="fixed inset-x-0 top-0 z-50">
       {/* Subtle macOS-style menu bar backdrop */}
       <div
-        className={`relative flex h-9 items-center justify-between px-4 transition-colors duration-300 sm:px-6 lg:px-8 ${
+        className={`relative flex h-11 items-center justify-between px-4 transition-colors duration-300 sm:px-6 md:h-9 lg:px-8 ${
           scrolled
             ? "border-b border-slate-900/10 bg-[#F2F6FC]/85 backdrop-blur-xl"
             : "bg-[#F2F6FC]/65 backdrop-blur-md"
@@ -148,9 +148,9 @@ export function SiteHeader() {
           onClick={() => setMobileMenuOpen((v) => !v)}
           aria-expanded={mobileMenuOpen}
           aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-700 hover:bg-slate-900/5 md:hidden"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-900/5 md:hidden"
         >
-          {mobileMenuOpen ? <X size={16} /> : <Menu size={16} />}
+          {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
         </button>
       </div>
 

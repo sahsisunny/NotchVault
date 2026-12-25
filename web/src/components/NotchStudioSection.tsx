@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import {
@@ -44,9 +44,23 @@ export function NotchStudioSection() {
   const [fxTrigger, setFxTrigger] = useState(0);
   const [quickActions, setQuickActions] = useState<QuickActionId[]>(["copy", "pin"]);
   const [curtainPhase, setCurtainPhase] = useState<"closed" | "wide" | "open">("open");
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageWidth, setStageWidth] = useState(960);
 
-  // Scale real pt dimensions down comfortably inside the studio preview frame
-  const scaledW = Math.round(width * 0.86);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => setStageWidth(el.clientWidth || 960);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Scale real pt dimensions smoothly while always fitting comfortably on mobile viewports
+  const maxNotchW = Math.max(240, stageWidth - 52);
+  const scaledW = Math.min(Math.round(width * 0.86), maxNotchW);
+  const collapsedW = Math.min(210, maxNotchW);
   const scaledH = Math.round(Math.min(276, height * 0.62));
   const isLight = notchTheme === "light";
 
@@ -114,7 +128,7 @@ export function NotchStudioSection() {
   return (
     <section
       id="motion"
-      className="bg-studio-dark scroll-mt-14 px-4 py-20 text-white sm:px-6 lg:px-8 lg:py-28"
+      className="bg-studio-dark scroll-mt-14 overflow-x-clip px-4 py-20 text-white sm:px-6 lg:px-8 lg:py-28"
     >
       <div className="mx-auto max-w-6xl">
         {/* Tight Section Header */}
@@ -132,7 +146,10 @@ export function NotchStudioSection() {
 
         {/* Live MacBook Top-Bezel Preview Stage */}
         <div className="nv-card-dark relative mx-auto max-w-5xl overflow-hidden rounded-[26px]">
-          <div className="relative flex min-h-[340px] flex-col items-center justify-between bg-[radial-gradient(ellipse_70%_55%_at_50%_0%,rgba(37,99,235,0.28),transparent_65%),linear-gradient(180deg,#0C1222_0%,#080C15_100%)] px-4 pb-8 pt-0">
+          <div
+            ref={stageRef}
+            className="relative flex min-h-[340px] flex-col items-center justify-between overflow-hidden bg-[radial-gradient(ellipse_70%_55%_at_50%_0%,rgba(37,99,235,0.28),transparent_65%),linear-gradient(180deg,#0C1222_0%,#080C15_100%)] px-3 pb-8 pt-0 sm:px-4"
+          >
             {/* Subtle top bezel edge */}
             <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-white/15" />
 
@@ -171,7 +188,7 @@ export function NotchStudioSection() {
 
               <motion.div
                 animate={{
-                  width: isOpen ? scaledW : 210,
+                  width: isOpen ? scaledW : collapsedW,
                   height: !isOpen
                     ? 32
                     : openStyle === "curtain" && curtainPhase === "wide"
@@ -368,7 +385,7 @@ export function NotchStudioSection() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-5 gap-2">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
                 {NOTCH_PRESETS.map((preset) => {
                   const active = activePreset === preset.id;
                   return (
@@ -462,7 +479,7 @@ export function NotchStudioSection() {
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-[0.12em] text-slate-400">
                   Copy Capture FX (4)
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {COPY_FX_STYLES.map((fx) => {
                     const active = copyFx === fx.id;
                     return (

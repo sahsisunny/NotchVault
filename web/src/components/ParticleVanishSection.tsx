@@ -222,7 +222,7 @@ export function ParticleVanishSection() {
   return (
     <section
       aria-label="Particle Vanish delete animation"
-      className={`px-4 py-20 transition-colors duration-300 sm:px-6 lg:px-8 ${
+      className={`overflow-x-clip px-4 py-20 transition-colors duration-300 sm:px-6 lg:px-8 ${
         darkMode ? "bg-[#0B0F19] text-white" : "bg-[#F8FAFE] text-slate-900"
       }`}
     >

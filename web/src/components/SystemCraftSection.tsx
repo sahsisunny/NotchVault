@@ -70,7 +70,7 @@ export function SystemCraftSection() {
   return (
     <section
       aria-label="System craft and architecture"
-      className="bg-studio-dark px-4 py-20 text-white sm:px-6 lg:px-8 lg:py-28"
+      className="bg-studio-dark overflow-x-clip px-4 py-20 text-white sm:px-6 lg:px-8 lg:py-28"
     >
       <div className="mx-auto max-w-6xl">
         <div className="scroll-reveal-band mx-auto mb-12 max-w-2xl text-center">

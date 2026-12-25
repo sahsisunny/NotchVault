@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -101,6 +101,21 @@ export function HeroNotchStage({
   const [autoPlay, setAutoPlay] = useState(true);
   const [fxTrigger, setFxTrigger] = useState(1);
   const [flyingId, setFlyingId] = useState<string | null>(null);
+  const screenRef = useRef<HTMLDivElement | null>(null);
+  const [screenWidth, setScreenWidth] = useState(860);
+
+  useEffect(() => {
+    const el = screenRef.current;
+    if (!el) return;
+    const update = () => setScreenWidth(el.clientWidth || 860);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const notchExpandedW = Math.min(324, Math.max(220, screenWidth - 40));
+  const notchCollapsedW = Math.min(230, Math.max(180, screenWidth - 48));
 
   const fireEvent = (index: number) => {
     const ev = HERO_EVENTS[index];
@@ -213,7 +228,7 @@ export function HeroNotchStage({
         <div className="relative mx-auto mt-12 max-w-4xl">
           {/* Outer Aluminum Display Frame */}
           <div className="relative rounded-[28px] bg-gradient-to-b from-[#334155] via-[#1E293B] to-[#0F172A] p-[7px] shadow-[0_36px_90px_-28px_rgba(15,23,42,0.52)]">
-            <div className="relative overflow-hidden rounded-[22px] bg-[#0B1020]">
+            <div ref={screenRef} className="relative overflow-hidden rounded-[22px] bg-[#0B1020]">
               {/* Wallpaper luminous backdrop inspired by macOS Sonoma / Concept D */}
               <div
                 aria-hidden="true"
@@ -255,14 +270,17 @@ export function HeroNotchStage({
                     trigger={fxTrigger}
                     style="aurora"
                     palette={palette}
-                    notchWidth={324}
+                    notchWidth={notchExpandedW}
                     notchHeight={chinVisible ? 78 : 34}
                   />
 
                   <motion.div
-                    animate={{ width: chinVisible ? 324 : 230, height: chinVisible ? 78 : 32 }}
+                    animate={{
+                      width: chinVisible ? notchExpandedW : notchCollapsedW,
+                      height: chinVisible ? 78 : 32,
+                    }}
                     transition={{ type: "spring", stiffness: 290, damping: 21, mass: 0.78 }}
-                    className={`relative flex flex-col justify-between overflow-hidden rounded-b-[20px] bg-black px-5 shadow-[0_14px_38px_rgba(0,0,0,0.72)] ring-1 ring-white/10 ${
+                    className={`relative flex flex-col justify-between overflow-hidden rounded-b-[20px] bg-black px-3.5 shadow-[0_14px_38px_rgba(0,0,0,0.72)] ring-1 ring-white/10 sm:px-5 ${
                       chinVisible ? "pb-2.5" : "pb-0"
                     }`}
                   >
@@ -356,7 +374,7 @@ export function HeroNotchStage({
                       exit={{ opacity: 0 }}
                       transition={{ duration: 0.56, ease: [0.22, 1, 0.36, 1] }}
                       aria-hidden="true"
-                      className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 rounded-xl border border-white/25 bg-white/15 px-3.5 py-2 font-mono text-xs font-semibold text-white shadow-xl backdrop-blur-md"
+                      className="pointer-events-none absolute left-1/2 top-1/2 z-10 max-w-[88%] -translate-x-1/2 truncate rounded-xl border border-white/25 bg-white/15 px-3.5 py-2 font-mono text-xs font-semibold text-white shadow-xl backdrop-blur-md"
                     >
                       {active.chipText}
                     </motion.div>
@@ -375,7 +393,7 @@ export function HeroNotchStage({
                         key={ev.id}
                         type="button"
                         onClick={() => fireEvent(i)}
-                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 font-mono text-[11.5px] font-medium transition-all ${
+                        className={`inline-flex max-w-full items-center gap-1.5 rounded-xl border px-2.5 py-1.5 font-mono text-[10.5px] font-medium transition-all sm:gap-2 sm:px-3 sm:py-2 sm:text-[11.5px] ${
                           isCurrent
                             ? "border-white/40 bg-white/18 text-white shadow-lg"
                             : "border-white/12 bg-white/[0.06] text-white/75 hover:border-white/30 hover:bg-white/12 hover:text-white"
