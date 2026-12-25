@@ -58,6 +58,23 @@ export function SiteHeader() {
     window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1400);
   };
 
+  const handleSectionClick = (
+    href: string,
+    e: React.MouseEvent<HTMLAnchorElement>,
+    after?: () => void
+  ) => {
+    after?.();
+    if (!href.startsWith("/#")) return;
+    if (window.location.pathname !== "/") return;
+    const id = href.slice(2);
+    const target = document.getElementById(id);
+    if (!target) return;
+    e.preventDefault();
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    window.history.replaceState(null, "", `#${id}`);
+  };
+
   const recentClips = DEMO_CLIPS.slice(0, 4);
   const pinnedClips = DEMO_CLIPS.filter((c) => c.pinned);
 
@@ -84,18 +101,21 @@ export function SiteHeader() {
         <nav aria-label="Primary" className="hidden items-center gap-5 md:flex">
           <Link
             href="/#motion"
+            onClick={(e) => handleSectionClick("/#motion", e)}
             className="text-[12.5px] font-medium text-slate-700 transition-colors hover:text-[#2563EB]"
           >
             Notch FX
           </Link>
           <Link
             href="/#vault"
+            onClick={(e) => handleSectionClick("/#vault", e)}
             className="text-[12.5px] font-medium text-slate-700 transition-colors hover:text-[#2563EB]"
           >
             Vault
           </Link>
           <Link
             href="/#inspector"
+            onClick={(e) => handleSectionClick("/#inspector", e)}
             className="text-[12.5px] font-medium text-slate-700 transition-colors hover:text-[#2563EB]"
           >
             Inspector
@@ -124,6 +144,7 @@ export function SiteHeader() {
         <div className="hidden items-center gap-5 md:flex">
           <Link
             href="/#workspace"
+            onClick={(e) => handleSectionClick("/#workspace", e)}
             className="text-[12.5px] font-medium text-slate-700 transition-colors hover:text-[#2563EB]"
           >
             Workspace
@@ -136,6 +157,7 @@ export function SiteHeader() {
           </Link>
           <Link
             href="/#download"
+            onClick={(e) => handleSectionClick("/#download", e)}
             className="rounded-full bg-[#2563EB] px-3 py-1 text-[11.5px] font-semibold text-white shadow-sm shadow-blue-600/25 transition-colors hover:bg-[#1D4ED8]"
           >
             Download
@@ -442,7 +464,7 @@ export function SiteHeader() {
                     </button>
                     <Link
                       href="/#download"
-                      onClick={() => setExpanded(false)}
+                      onClick={(e) => handleSectionClick("/#download", e, () => setExpanded(false))}
                       className={`text-[10.5px] font-semibold ${
                         notchLight ? "text-slate-600 hover:text-slate-900" : "text-white/60 hover:text-white"
                       }`}
@@ -480,7 +502,7 @@ export function SiteHeader() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.18 }}
-            className="border-b border-slate-200 bg-white/95 px-4 py-3 shadow-lg backdrop-blur-xl md:hidden"
+            className="max-h-[calc(100dvh-2.75rem)] overflow-y-auto border-b border-slate-200 bg-white/95 px-4 py-3 shadow-lg backdrop-blur-xl md:hidden"
           >
             <ul className="space-y-1 text-sm font-medium text-slate-800">
               {[
@@ -491,13 +513,14 @@ export function SiteHeader() {
                 { href: "/#workspace", label: "Workspace & Popup" },
                 { href: "/security", label: "Security" },
                 { href: "/privacy", label: "Privacy" },
+                { href: "/terms", label: "Terms" },
                 { href: "/changelog", label: "Changelog" },
                 { href: "/#download", label: "Download" },
               ].map((item) => (
                 <li key={item.href}>
                   <Link
                     href={item.href}
-                    onClick={() => setMobileMenuOpen(false)}
+                    onClick={(e) => handleSectionClick(item.href, e, () => setMobileMenuOpen(false))}
                     className="block rounded-lg px-3 py-2 hover:bg-slate-100"
                   >
                     {item.label}

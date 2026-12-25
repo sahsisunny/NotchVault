@@ -69,6 +69,21 @@ public final class SecretVault: @unchecked Sendable {
         return prefix + String(repeating: "•", count: maskLen) + suffix
     }
 
+    /// Clears the cached key and deletes the Keychain master key so a Factory Reset
+    /// leaves no previous encryption key behind.
+    public func resetKey() {
+        lock.lock()
+        defer { lock.unlock() }
+        cachedKey = nil
+        guard inMemoryKey == nil else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
     private func loadOrCreateKey() -> Result<SymmetricKey, SecretVaultError> {
         lock.lock()
         defer { lock.unlock() }

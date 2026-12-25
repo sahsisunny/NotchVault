@@ -81,14 +81,14 @@ export function SystemCraftSection() {
             Built to vanish into macOS.
           </h2>
           <p className="mt-3 text-base text-slate-400">
-            Zero Electron. Zero third-party packages. Pure Swift 6 &amp; system frameworks.
+            Built natively with SwiftUI, AppKit, and CryptoKit.
           </p>
         </div>
 
         {/* Interactive Bento Grid */}
-        <div className="grid gap-4 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* 1. Shortcut Recorder with Conflict Detection */}
-          <div className="nv-card-dark rounded-[22px] p-6 lg:col-span-5">
+          <div className="nv-card-dark min-w-0 rounded-[22px] p-6 lg:col-span-5">
             <div className="mb-4 flex items-center gap-2.5">
               <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
                 <Keyboard size={18} aria-hidden="true" />
@@ -235,7 +235,7 @@ export function SystemCraftSection() {
             </div>
           </div>
 
-          {/* 4. 19 On-Device AI Actions */}
+          {/* 4. 18 On-Device AI Actions */}
           <div className="nv-ai-border-dark rounded-[22px] p-6 lg:col-span-5">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -243,7 +243,7 @@ export function SystemCraftSection() {
                   <Sparkles size={17} aria-hidden="true" />
                 </span>
                 <div>
-                  <h3 className="text-sm font-bold text-white">19 On-Device AI Actions</h3>
+                  <h3 className="text-sm font-bold text-white">18 On-Device AI Actions</h3>
                   <p className="text-xs text-slate-400">Never runs on Vault items</p>
                 </div>
               </div>

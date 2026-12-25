@@ -48,6 +48,8 @@ public struct SettingsView: View {
     @State private var activeTab: SettingsTab = .general
     @Namespace private var tabNamespace
     @StateObject private var shortcutRecorder = ShortcutRecorderController()
+    @ObservedObject private var launchAtLogin = LaunchAtLoginManager.shared
+    @State private var showFactoryResetAlert = false
 
     public init(store: ClipboardStore, onRerunOnboarding: @escaping () -> Void) {
         self.store = store
@@ -88,6 +90,8 @@ public struct SettingsView: View {
                             .transition(.opacity)
                         dataManagementCard
                             .transition(.opacity)
+                        factoryResetCard
+                            .transition(.opacity)
                     }
                 }
                 .padding(.horizontal, 28)
@@ -102,6 +106,7 @@ public struct SettingsView: View {
         .navigationTitle("Settings")
         .onAppear {
             store.refreshStorageUsage()
+            launchAtLogin.refresh()
         }
         .onChange(of: activeTab) { _, newTab in
             if newTab != .general {
@@ -121,6 +126,15 @@ public struct SettingsView: View {
                 store.isPreviewingNotchSize = false
                 store.isNotchExpanded = false
             }
+        }
+        .alert("Factory Reset NotchVault?", isPresented: $showFactoryResetAlert) {
+            Button("Cancel", role: .cancel) {}
+            Button("Reset Everything", role: .destructive) {
+                store.factoryReset()
+                onRerunOnboarding()
+            }
+        } message: {
+            Text("This permanently deletes all clipboard history, encrypted Vault secrets, the Keychain encryption key, saved images, and collections, and resets every setting (including shortcuts and Launch at Login) to defaults. This cannot be undone.")
         }
     }
 
@@ -345,7 +359,10 @@ public struct SettingsView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
 
-            // Row 3: Reduce Motion Card
+            // Row 3: Startup & Background Card
+            startupAndBackgroundCard
+
+            // Row 4: Reduce Motion Card
             cardContainer {
                 HStack(spacing: 12) {
                     ZStack {
@@ -376,6 +393,114 @@ public struct SettingsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+
+    private var startupAndBackgroundCard: some View {
+        let badgeInfo: (text: String, color: Color) = {
+            switch launchAtLogin.status {
+            case .enabled: return ("Enabled", NotchVaultTheme.mint)
+            case .requiresApproval: return ("Needs Approval", NotchVaultTheme.amber)
+            case .notRegistered, .notFound: return ("Off", .secondary)
+            case .unavailable: return ("App Bundle Only", .secondary)
+            }
+        }()
+
+        return cardContainer {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(NotchVaultTheme.mint.opacity(isLight ? 0.13 : 0.22))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "sunrise.fill")
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(NotchVaultTheme.mint)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text("Launch at Login")
+                                .font(.system(size: 14, weight: .bold))
+                            Text(badgeInfo.text)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(badgeInfo.color)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(badgeInfo.color.opacity(isLight ? 0.11 : 0.20), in: Capsule())
+                        }
+                        Text("Start NotchVault silently in the notch and menu bar when you sign in.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 10)
+                    if launchAtLogin.status == .requiresApproval {
+                        subtleButton("Open Login Items…", icon: "gearshape") {
+                            launchAtLogin.openSystemSettings()
+                        }
+                    }
+                    NotchVaultToggle(
+                        isOn: Binding(
+                            get: { launchAtLogin.isEnabled },
+                            set: { enabled in launchAtLogin.setEnabled(enabled) }
+                        ),
+                        tint: NotchVaultTheme.mint,
+                        isLight: isLight
+                    )
+                    .disabled(!launchAtLogin.isBundledApp)
+                    .opacity(launchAtLogin.isBundledApp ? 1.0 : 0.5)
+                    .accessibilityLabel("Launch at Login")
+                }
+
+                if let message = launchAtLogin.errorMessage ?? {
+                    if case .unavailable(let reason) = launchAtLogin.status { return reason }
+                    return nil
+                }() {
+                    HStack(spacing: 7) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(NotchVaultTheme.amber)
+                        Text(message)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(NotchVaultTheme.amber.opacity(isLight ? 0.08 : 0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else if launchAtLogin.status == .requiresApproval {
+                    HStack(spacing: 7) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(NotchVaultTheme.amber)
+                        Text("Approve NotchVault in System Settings → General → Login Items to finish enabling startup.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(NotchVaultTheme.amber.opacity(isLight ? 0.08 : 0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
+                HStack(spacing: 8) {
+                    Image(systemName: "bolt.shield.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(NotchVaultTheme.blue)
+                    Text("Runs in the background until you quit — closing the window keeps clipboard monitoring, hotkeys, and the notch active. Use Quit NotchVault (⌘Q) in the menu bar to exit.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(recessedFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(cardBorder.opacity(0.65), lineWidth: 0.6))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -1891,6 +2016,49 @@ public struct SettingsView: View {
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(NotchVaultTheme.coral.opacity(0.28), lineWidth: 0.7))
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - 7. Factory Reset (Danger Zone)
+    private var factoryResetCard: some View {
+        cardContainer {
+            HStack(alignment: .center, spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(NotchVaultTheme.coral.opacity(isLight ? 0.11 : 0.20))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "arrow.counterclockwise.circle.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(NotchVaultTheme.coral)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Factory Reset")
+                        .font(.system(size: 15, weight: .bold))
+                    Text("Delete all history, encrypted Vault secrets, Keychain key, saved images, collections, and reset every setting to defaults.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                Button(role: .destructive) {
+                    showFactoryResetAlert = true
+                } label: {
+                    HStack(spacing: 5.5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                        Text("Factory Reset…")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 13)
+                    .frame(height: 30)
+                    .background(NotchVaultTheme.coral, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .shadow(color: NotchVaultTheme.coral.opacity(isLight ? 0.24 : 0.34), radius: 4, y: 1.5)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Factory Reset NotchVault")
+                .accessibilityHint("Prompts for confirmation before permanently deleting all data and resetting all settings.")
             }
         }
     }

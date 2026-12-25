@@ -100,7 +100,7 @@ export default function TermsPage() {
 
         <section className="nv-card-light mt-6 rounded-2xl p-6">
           <h2 className="text-base font-bold text-slate-900">MIT License Text</h2>
-          <pre className="mt-3 overflow-x-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-[#F8FAFE] p-4 font-mono text-xs leading-relaxed text-slate-700">
+          <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words rounded-xl border border-slate-200 bg-[#F8FAFE] p-4 font-mono text-xs leading-relaxed text-slate-700">
 {`Copyright (c) 2026 ${CREATOR_NAME} (${CREATOR_URL})
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:

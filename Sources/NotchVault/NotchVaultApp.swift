@@ -107,8 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let appIcon = NotchVaultAppIcon.nsImage {
             NSApp.applicationIconImage = appIcon
         }
-        // Launch silently in the MacBook notch & menu bar — only open Workspace when asked
+        // Launch silently in the MacBook notch & menu bar — keep running in background until explicitly quit
         NSApp.setActivationPolicy(.accessory)
+        ProcessInfo.processInfo.disableAutomaticTermination("Keep NotchVault monitoring clipboard in the background")
+        ProcessInfo.processInfo.disableSuddenTermination()
         setupMenuBar()
         setupNotchPanel()
         setupWorkspaceWindow()
@@ -126,6 +128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             openWorkspace()
         }
         return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     func applicationWillTerminate(_ notification: Notification) {

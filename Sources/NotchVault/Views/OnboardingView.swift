@@ -6,6 +6,7 @@ public struct OnboardingView: View {
     var onFinish: () -> Void
 
     @State private var step: Int = 0
+    @ObservedObject private var launchAtLogin = LaunchAtLoginManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
@@ -365,6 +366,16 @@ public struct OnboardingView: View {
                 .controlSize(.small)
                 .padding(11)
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+
+                if launchAtLogin.isBundledApp {
+                    Toggle("Launch NotchVault at login (runs in background)", isOn: Binding(
+                        get: { launchAtLogin.isEnabled },
+                        set: { enabled in launchAtLogin.setEnabled(enabled) }
+                    ))
+                    .controlSize(.small)
+                    .padding(11)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+                }
 
                 HStack {
                     Text("Keep unpinned history for")

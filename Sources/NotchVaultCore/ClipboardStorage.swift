@@ -293,6 +293,35 @@ public final class ClipboardStorage: @unchecked Sendable {
         return try? encoder.encode(items)
     }
 
+    /// Removes all persisted history, collections, settings, backups, and saved images,
+    /// then recreates clean empty base & images directories.
+    public func wipeAllData() throws {
+        var caughtError: Error?
+        queue.sync { [baseDirectory, imagesDirectory] in
+            let fm = FileManager.default
+            do {
+                if fm.fileExists(atPath: baseDirectory.path) {
+                    let contents = try fm.contentsOfDirectory(
+                        at: baseDirectory,
+                        includingPropertiesForKeys: nil,
+                        options: []
+                    )
+                    for entry in contents {
+                        try fm.removeItem(at: entry)
+                    }
+                }
+                try fm.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+                try fm.createDirectory(at: imagesDirectory, withIntermediateDirectories: true)
+                lastError = nil
+            } catch {
+                caughtError = error
+            }
+        }
+        if let caughtError {
+            throw caughtError
+        }
+    }
+
     // MARK: - Storage Usage
     public func calculateStorageUsage() -> StorageUsage {
         queue.sync { [baseDirectory, imagesDirectory, fileURL, collectionsURL, settingsURL] in

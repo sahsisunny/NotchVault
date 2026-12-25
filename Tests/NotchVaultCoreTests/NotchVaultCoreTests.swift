@@ -285,6 +285,29 @@ final class NotchVaultCoreTests: XCTestCase {
         XCTAssertEqual(afterDelete.imagesBytes, 1024)
     }
 
+    func testWipeAllDataClearsEverythingAndRecreatesDirectories() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NotchVaultWipeTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = ClipboardStorage(directory: tempDir)
+        storage.saveHistory([ClipboardItem(content: "hello", kind: .plainText)])
+        storage.saveCollections(UserProfile.developer.defaultCollections)
+        storage.saveSettings(AppSettings(historyLimit: 100, hasCompletedOnboarding: true))
+        _ = storage.saveImageData(Data(repeating: 0xAA, count: 512))
+
+        XCTAssertGreaterThan(storage.calculateStorageUsage().totalBytes, 0)
+
+        try storage.wipeAllData()
+
+        let usage = storage.calculateStorageUsage()
+        XCTAssertEqual(usage.totalBytes, 0)
+        XCTAssertEqual(usage.imageCount, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: storage.baseDirectory.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: storage.imagesDirectory.path))
+        XCTAssertEqual(storage.loadSettings().hasCompletedOnboarding, false)
+    }
+
     func testNotchAppearanceModeDefaultsGracefully() throws {
         let legacyJSON = Data(#"{"historyLimit":250,"appearanceMode":"Dark"}"#.utf8)
         let decoded = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)

@@ -49,7 +49,7 @@ export default function SecurityPage() {
           Security Architecture
         </h1>
         <p className="mt-3 max-w-2xl text-base text-slate-600">
-          Zero cloud uploads. Zero telemetry. Zero third-party dependencies.
+          Encrypted locally. Zero network access.
         </p>
 
         <div className="mt-10 grid gap-4 sm:grid-cols-2">
@@ -61,7 +61,7 @@ export default function SecurityPage() {
                   <Icon size={20} aria-hidden="true" />
                 </span>
                 <h2 className="text-base font-bold text-slate-900">{spec.title}</h2>
-                <p className="mt-2 text-sm leading-relaxed text-slate-600">{spec.body}</p>
+                <p className="mt-2 text-sm leading-relaxed text-slate-600 [overflow-wrap:anywhere]">{spec.body}</p>
               </article>
             );
           })}

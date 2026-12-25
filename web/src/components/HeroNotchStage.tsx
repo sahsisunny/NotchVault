@@ -178,7 +178,7 @@ export function HeroNotchStage({
             <span className="h-2 w-2 rounded-full bg-[#10B981]" aria-hidden="true" />
             <span>
               v{version}
-              {isLiveRelease ? " · Latest Release" : ""} · Native Swift 6 · macOS 14+
+              {isLiveRelease ? " · Latest Release" : ""}
             </span>
           </div>
 
@@ -223,14 +223,12 @@ export function HeroNotchStage({
           <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[12px] font-medium text-slate-500">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck size={13} className="text-[#10B981]" aria-hidden="true" />
-              AES-256-GCM
+              AES-256-GCM encrypted
             </span>
             <span aria-hidden="true">·</span>
-            <span>Zero telemetry</span>
+            <span>Free &amp; open source</span>
             <span aria-hidden="true">·</span>
-            <span>0 third-party deps</span>
-            <span aria-hidden="true">·</span>
-            <span>MIT License</span>
+            <span>macOS 14+</span>
           </div>
         </div>
 

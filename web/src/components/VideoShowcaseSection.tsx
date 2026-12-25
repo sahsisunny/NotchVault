@@ -2,30 +2,21 @@
 
 import { useRef, useState } from "react";
 import { Film, PictureInPicture2, Play } from "lucide-react";
-import { DETAILED_VIDEO_CHAPTERS, type VideoKind } from "@/lib/data";
+import { getWalkthroughEmbedUrl, type VideoKind } from "@/lib/data";
 import { useVideoExperience } from "./VideoProvider";
 
 export function VideoShowcaseSection() {
   const [selected, setSelected] = useState<VideoKind>("trailer");
-  const [activeChapter, setActiveChapter] = useState<string>("d_intro");
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const { openFloating } = useVideoExperience();
 
   const isDetailed = selected === "detailed";
-  const src = isDetailed
-    ? "/videos/notchvault-detailed-demo.mp4"
-    : "/videos/notchvault-trailer.mp4";
-  const poster = isDetailed
-    ? "/videos/detailed-poster.jpg"
-    : "/videos/trailer-poster.jpg";
-  const vttSrc = isDetailed ? "/videos/detailed.vtt" : "/videos/trailer.vtt";
 
-  const handleJumpChapter = (id: string, seconds: number) => {
-    setActiveChapter(id);
-    const vid = videoRef.current;
-    if (!vid) return;
-    vid.currentTime = seconds;
-    vid.play().catch(() => {});
+  const handleSelectMode = (next: VideoKind) => {
+    setSelected(next);
+    if (next === "trailer" && videoRef.current) {
+      videoRef.current.currentTime = 0;
+    }
   };
 
   return (
@@ -51,7 +42,7 @@ export function VideoShowcaseSection() {
           <div className="inline-flex rounded-full border border-slate-200 bg-[#F8FAFE] p-1 shadow-xs">
             <button
               type="button"
-              onClick={() => setSelected("trailer")}
+              onClick={() => handleSelectMode("trailer")}
               className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
                 !isDetailed
                   ? "bg-[#2563EB] text-white shadow-sm"
@@ -63,7 +54,7 @@ export function VideoShowcaseSection() {
             </button>
             <button
               type="button"
-              onClick={() => setSelected("detailed")}
+              onClick={() => handleSelectMode("detailed")}
               className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors ${
                 isDetailed
                   ? "bg-[#2563EB] text-white shadow-sm"
@@ -87,62 +78,38 @@ export function VideoShowcaseSection() {
 
         {/* Main Inline Cinema Frame */}
         <div className="overflow-hidden rounded-[24px] border border-slate-200/90 bg-[#0A0E17] shadow-[0_28px_72px_-24px_rgba(15,23,42,0.34)]">
-          <video
-            key={selected}
-            ref={videoRef}
-            src={src}
-            poster={poster}
-            width={1920}
-            height={1080}
-            controls
-            playsInline
-            preload="none"
-            className="aspect-video w-full bg-black object-contain"
-          >
-            <track
-              src={vttSrc}
-              kind="captions"
-              srcLang="en"
-              label="English"
+          {!isDetailed ? (
+            <video
+              key="trailer-local"
+              ref={videoRef}
+              src="/videos/notchvault-trailer.mp4"
+              poster="/videos/trailer-poster.jpg"
+              width={1920}
+              height={1080}
+              controls
+              playsInline
+              preload="none"
+              className="aspect-video w-full bg-black object-contain"
+            >
+              <track
+                src="/videos/trailer.vtt"
+                kind="captions"
+                srcLang="en"
+                label="English"
+              />
+            </video>
+          ) : (
+            <iframe
+              key="walkthrough-youtube"
+              src={getWalkthroughEmbedUrl({ autoplay: true })}
+              title="NotchVault Full Walkthrough on YouTube"
+              className="aspect-video w-full border-0 bg-black"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerPolicy="strict-origin-when-cross-origin"
+              allowFullScreen
             />
-          </video>
+          )}
         </div>
-
-        {/* Clickable Chapter Pills for the Detailed Walkthrough */}
-        {isDetailed && (
-          <div className="mt-5 rounded-2xl border border-slate-200/90 bg-[#F8FAFE] p-4">
-            <div className="mb-2.5 flex items-center justify-between text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">
-              <span>Jump to Chapter</span>
-              <span className="font-mono">14 Chapters</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {DETAILED_VIDEO_CHAPTERS.map((ch) => {
-                const active = activeChapter === ch.id;
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => handleJumpChapter(ch.id, ch.time)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                      active
-                        ? "border-[#2563EB] bg-[#2563EB] text-white"
-                        : "border-slate-200 bg-white text-slate-700 hover:border-[#2563EB]/40 hover:text-[#2563EB]"
-                    }`}
-                  >
-                    <span
-                      className={`font-mono text-[10px] ${
-                        active ? "text-blue-100" : "text-slate-400"
-                      }`}
-                    >
-                      {ch.display}
-                    </span>
-                    <span>{ch.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
       </div>
     </section>
   );

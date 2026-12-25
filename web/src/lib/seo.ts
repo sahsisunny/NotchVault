@@ -6,6 +6,8 @@ import {
   GITHUB_URL,
   RELEASE_DATE,
   REPO_URL,
+  WALKTHROUGH_YOUTUBE_URL,
+  getWalkthroughEmbedUrl,
 } from "./data";
 
 import type { ReleaseInfo } from "./release-types";
@@ -60,7 +62,7 @@ export function buildSoftwareJsonLd(release?: ReleaseInfo) {
       "Type-aware inspector with JSON tree, TypeScript/Swift model generation, JWT decoding, URL tracking stripper, QR codes, Color WCAG contrast, Vision OCR, and PDF previews",
       "4 GPU-rendered copy capture animations and 5 opening physics",
       "Directional particle vanish disintegration on delete",
-      "19 on-device intelligence actions with zero cloud uploads",
+      "18 on-device intelligence actions with zero cloud uploads",
       "Customizable global shortcuts with duplicate and macOS conflict detection",
       "Optional type-based macOS sound cues",
       "Zero third-party dependencies, built natively in Swift 6",
@@ -119,7 +121,8 @@ export function buildVideosJsonLd() {
       description:
         "4-minute narrated walkthrough covering every NotchVault v1.0.0 feature with sample data: notch presets, 5 opening physics, 4 capture FX, AES-256-GCM Vault, 19 content types, OCR, Particle Vanish, Quick Popup, Workspace profiles, shortcuts, and sound cues.",
       thumbnailUrl: `${SITE_URL}/videos/detailed-poster.jpg`,
-      contentUrl: `${SITE_URL}/videos/notchvault-detailed-demo.mp4`,
+      contentUrl: WALKTHROUGH_YOUTUBE_URL,
+      embedUrl: getWalkthroughEmbedUrl(),
       uploadDate,
       duration: "PT4M32S",
     },

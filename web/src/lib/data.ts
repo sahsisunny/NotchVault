@@ -4,6 +4,24 @@ export const CREATOR_NAME = "Sunny Sahsi";
 export const CREATOR_URL = "https://sunnysahsi.com";
 export const GITHUB_URL = "https://github.com/sahsisunny";
 export const REPO_URL = "https://github.com/sahsisunny/NotchVault";
+export const WALKTHROUGH_YOUTUBE_ID = "yXwc18AH-yo";
+export const WALKTHROUGH_YOUTUBE_URL = `https://www.youtube.com/watch?v=${WALKTHROUGH_YOUTUBE_ID}`;
+
+export function getWalkthroughEmbedUrl(options?: {
+  start?: number;
+  autoplay?: boolean;
+}): string {
+  const params = new URLSearchParams({
+    rel: "0",
+    modestbranding: "1",
+    playsinline: "1",
+  });
+  if (options?.autoplay) params.set("autoplay", "1");
+  if (typeof options?.start === "number" && options.start > 0) {
+    params.set("start", String(Math.floor(options.start)));
+  }
+  return `https://www.youtube-nocookie.com/embed/${WALKTHROUGH_YOUTUBE_ID}?${params.toString()}`;
+}
 
 export interface NotchPreset {
   id: string;
@@ -183,14 +201,14 @@ export interface SoundCueDef {
 
 export const SOUND_CUES: SoundCueDef[] = [
   { id: "text", label: "Text", macSound: "Tink", freq: 940, freqEnd: 1120, duration: 0.06, type: "sine", color: "#64748B" },
-  { id: "code", label: "Code & SQL", macSound: "Morse", freq: 620, freqEnd: 740, duration: 0.07, type: "triangle", color: "#7C3AED" },
-  { id: "data", label: "JSON & API", macSound: "Ping", freq: 1080, freqEnd: 1320, duration: 0.09, type: "sine", color: "#10B981" },
-  { id: "url", label: "Links", macSound: "Pop", freq: 480, freqEnd: 880, duration: 0.07, type: "sine", color: "#0EA5E9" },
+  { id: "code", label: "Code & SQL", macSound: "Morse", freq: 620, freqEnd: 740, duration: 0.07, type: "triangle", color: "#2563EB" },
+  { id: "data", label: "JSON & API", macSound: "Ping", freq: 1080, freqEnd: 1320, duration: 0.09, type: "sine", color: "#F59E0B" },
+  { id: "url", label: "Links & URLs", macSound: "Pop", freq: 480, freqEnd: 880, duration: 0.07, type: "sine", color: "#0EA5E9" },
   { id: "image", label: "Images", macSound: "Glass", freq: 1320, freqEnd: 1760, duration: 0.11, type: "sine", color: "#F43F5E" },
-  { id: "file", label: "Files & PDF", macSound: "Bottle", freq: 380, freqEnd: 520, duration: 0.08, type: "triangle", color: "#2563EB" },
-  { id: "color", label: "Colors", macSound: "Purr", freq: 320, freqEnd: 410, duration: 0.09, type: "sine", color: "#EC4899" },
-  { id: "shell", label: "Terminal", macSound: "Submarine", freq: 240, freqEnd: 190, duration: 0.11, type: "sine", color: "#F59E0B" },
-  { id: "vault", label: "Vault Secret", macSound: "Hero", freq: 523.25, freqEnd: 783.99, duration: 0.16, type: "triangle", color: "#10B981" },
+  { id: "file", label: "Files & PDF", macSound: "Bottle", freq: 380, freqEnd: 520, duration: 0.08, type: "triangle", color: "#4F46E5" },
+  { id: "color", label: "Colors", macSound: "Purr", freq: 320, freqEnd: 410, duration: 0.09, type: "sine", color: "#7C3AED" },
+  { id: "shell", label: "Terminal", macSound: "Submarine", freq: 240, freqEnd: 190, duration: 0.11, type: "sine", color: "#10B981" },
+  { id: "vault", label: "Vault Secret", macSound: "Hero", freq: 523.25, freqEnd: 783.99, duration: 0.16, type: "triangle", color: "#059669" },
   { id: "delete", label: "Delete", macSound: "Blow", freq: 420, freqEnd: 140, duration: 0.11, type: "triangle", color: "#F43F5E" },
 ];
 
@@ -236,6 +254,7 @@ export const PROFILES: ProfileDef[] = [
       { name: "Terminal & Git", color: "#FF9F0A", count: 21 },
       { name: "Config & Environment", color: "#64D2FF", count: 11 },
       { name: "Errors & Logs", color: "#FF453A", count: 8 },
+      { name: "Docs & Notes", color: "#AC8E68", count: 6 },
     ],
   },
   {
@@ -255,7 +274,7 @@ export const PROFILES: ProfileDef[] = [
   {
     id: "student",
     name: "Student",
-    tagline: "Study notes, PDFs, research links & summaries",
+    tagline: "Study notes, PDFs, research links & AI summaries",
     filters: ["All", "Web", "Media", "System"],
     collections: [
       { name: "Notes & Definitions", color: "#0A84FF", count: 38 },
@@ -437,7 +456,7 @@ export const FAQ_ITEMS: FaqItem[] = [
   },
   {
     q: "How are passwords and API keys protected?",
-    a: "Detected secrets are automatically encrypted with AES-256-GCM using a 256-bit key stored in macOS Keychain (kSecAttrAccessibleWhenUnlockedThisDeviceOnly). Previews stay masked, reveal requires Touch ID, Vault copy auto-clears after 30 seconds, and on-device AI is always disabled for Vault items.",
+    a: "Detected secrets are automatically encrypted with AES-256-GCM using a 256-bit key stored in macOS Keychain (kSecAttrAccessibleWhenUnlockedThisDeviceOnly). Previews stay masked, reveal requires Touch ID or your Mac password, Vault copy auto-clears after 30 seconds, and on-device AI is always disabled for Vault items.",
   },
   {
     q: "Does it work on Macs without a physical notch?",
@@ -473,27 +492,3 @@ export const SYSTEM_SHORTCUT_CONFLICTS: Record<string, string> = {
 };
 
 export type VideoKind = "trailer" | "detailed";
-
-export interface VideoChapter {
-  id: string;
-  label: string;
-  time: number;
-  display: string;
-}
-
-export const DETAILED_VIDEO_CHAPTERS: VideoChapter[] = [
-  { id: "d_intro", label: "Intro", time: 0, display: "0:00" },
-  { id: "d_shelf", label: "Notch Shelf", time: 17, display: "0:17" },
-  { id: "d_presets", label: "Dimensions", time: 35, display: "0:35" },
-  { id: "d_open_anims", label: "Opening Physics", time: 51, display: "0:51" },
-  { id: "d_capture_fx", label: "Capture FX", time: 65, display: "1:05" },
-  { id: "d_vault", label: "Secrets Vault", time: 83, display: "1:23" },
-  { id: "d_inspector_json", label: "JSON & Code", time: 112, display: "1:52" },
-  { id: "d_inspector_web", label: "JWT, URL & Base64", time: 131, display: "2:11" },
-  { id: "d_inspector_media", label: "Color, OCR & PDF", time: 155, display: "2:35" },
-  { id: "d_vanish", label: "Particle Vanish", time: 179, display: "2:59" },
-  { id: "d_popup", label: "Quick Popup", time: 195, display: "3:15" },
-  { id: "d_workspace", label: "Workspace", time: 213, display: "3:33" },
-  { id: "d_craft", label: "System Craft", time: 233, display: "3:53" },
-  { id: "d_outro", label: "Get Started", time: 256, display: "4:16" },
-];

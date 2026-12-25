@@ -4,7 +4,6 @@ import SwiftUI
 import NotchVaultCore
 
 public enum WorkspaceRoute: Hashable, Identifiable {
-    case dashboard
     case history
     case pinned
     case vault
@@ -15,7 +14,6 @@ public enum WorkspaceRoute: Hashable, Identifiable {
 
     public var id: String {
         switch self {
-        case .dashboard: return "dashboard"
         case .history: return "history"
         case .pinned: return "pinned"
         case .vault: return "vault"
@@ -29,7 +27,7 @@ public enum WorkspaceRoute: Hashable, Identifiable {
 
 public struct WorkspaceView: View {
     @ObservedObject var store: ClipboardStore
-    @State private var route: WorkspaceRoute? = .dashboard
+    @State private var route: WorkspaceRoute? = .history
     @State private var showOnboardingSheet = false
     @State private var showNewSnippetSheet = false
     @State private var showNewCollectionSheet = false
@@ -257,8 +255,7 @@ public struct WorkspaceView: View {
     }
 
     private var activeNavigationTitle: String {
-        switch route ?? .dashboard {
-        case .dashboard: return "Dashboard"
+        switch route ?? .history {
         case .history: return "All History"
         case .pinned: return "Pinned"
         case .vault: return "Vault"
@@ -274,7 +271,6 @@ public struct WorkspaceView: View {
     private var sidebar: some View {
         List(selection: $route) {
             Section("Library") {
-                sidebarItemRow("Dashboard", icon: "house.fill", iconColor: NotchVaultTheme.blue, count: 0, route: .dashboard)
                 sidebarItemRow("All History", icon: "clock.fill", iconColor: NotchVaultTheme.cyan, count: store.workspaceItems.count, route: .history)
                 sidebarItemRow("Pinned", icon: "pin.fill", iconColor: NotchVaultTheme.amber, count: store.workspacePinnedItems.count, route: .pinned)
                 sidebarItemRow("Vault", icon: "lock.shield.fill", iconColor: NotchVaultTheme.mint, count: store.workspaceVaultItems.count, route: .vault)
@@ -447,18 +443,7 @@ public struct WorkspaceView: View {
     // MARK: - Detail Router
     @ViewBuilder
     private var detailContent: some View {
-        switch route ?? .dashboard {
-        case .dashboard:
-            DashboardView(
-                store: store,
-                onNavigate: { target in route = target },
-                onSelectClip: { item in
-                    store.selectedItemID = item.id
-                    route = .history
-                },
-                onManageCollections: { showNewCollectionSheet = true },
-                onNewClip: { showNewSnippetSheet = true }
-            )
+        switch route ?? .history {
         case .history:
             historySplitView(items: store.workspaceItems, title: "All History")
         case .pinned:
@@ -499,8 +484,14 @@ public struct WorkspaceView: View {
             : items.filter { selectedItemIDs.contains($0.id) }
         let showCheckbox = isSelectMode || !selectedItemIDs.isEmpty
         let listAnim = (reduceMotion || store.settings.reduceMotionOverride) ? nil : NotchVaultMotion.crisp
+        let isLight = colorScheme == .light
 
-        return HSplitView {
+        return Group {
+            if items.isEmpty {
+                emptyHistoryState(for: title)
+                    .background(NotchVaultTheme.canvas(isLight: isLight))
+            } else {
+                HSplitView {
             ZStack(alignment: .bottom) {
                 VStack(spacing: 0) {
                     // Scoped search field ("Search within <Collection>… ⌘F")
@@ -629,7 +620,7 @@ public struct WorkspaceView: View {
             }
             .animation(listAnim, value: showCheckbox)
             .animation(listAnim, value: selectedInView.count)
-            .background(NotchVaultTheme.listCanvas(isLight: colorScheme == .light))
+            .background(NotchVaultTheme.listCanvas(isLight: isLight))
             .frame(minWidth: 300, idealWidth: 356, maxWidth: 440)
 
             // Type-aware Inspector Pane
@@ -642,12 +633,71 @@ public struct WorkspaceView: View {
                     )
                 } else {
                     HeroEmptyStateView(
-                        title: "Nothing in \(title)",
-                        message: "Matching clips appear here automatically as you copy."
+                        title: "Select a Clip",
+                        message: "Choose any item on the left to inspect previews, smart actions, and Apple Intelligence.",
+                        icon: "sidebar.right",
+                        accentColor: NotchVaultTheme.blue
                     )
                 }
             }
+            .background(NotchVaultTheme.canvas(isLight: isLight))
             .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+        }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func emptyHistoryState(for title: String) -> some View {
+        if !store.searchQuery.isEmpty {
+            HeroEmptyStateView(
+                title: "No Matching Clips",
+                message: "No items matched “\(store.searchQuery)”. Try a different keyword or clear the search.",
+                icon: "magnifyingglass",
+                accentColor: NotchVaultTheme.blue,
+                actionTitle: "Clear Search",
+                actionIcon: "xmark.circle",
+                action: { store.searchQuery = "" }
+            )
+        } else if route == .pinned {
+            HeroEmptyStateView(
+                title: "No Pinned Clips Yet",
+                message: "Pin frequently used snippets, links, or commands so they stay at the top of NotchVault and the notch shelf.",
+                icon: "pin.fill",
+                accentColor: NotchVaultTheme.amber,
+                highlights: ["Quick Access", "Never Auto-Pruned"],
+                actionTitle: "Browse History",
+                actionIcon: "clock.arrow.circlepath",
+                action: { route = .history }
+            )
+        } else if case .collection(let cid) = route,
+                  let col = store.collections.first(where: { $0.id == cid }) {
+            HeroEmptyStateView(
+                title: "Nothing in \(col.name)",
+                message: SmartCollectionMatcher.ruleSummary(for: col.name),
+                icon: col.icon,
+                accentColor: Color(hex: col.colorHex),
+                actionTitle: "Manage Categories",
+                actionIcon: "checklist",
+                action: { showNewCollectionSheet = true },
+                secondaryTitle: "Browse History",
+                secondaryIcon: "clock.arrow.circlepath",
+                secondaryAction: { route = .history }
+            )
+        } else {
+            HeroEmptyStateView(
+                title: "History is Empty",
+                message: "Copy text, code, links, images, or files — NotchVault organizes and tags everything strictly on your Mac.",
+                icon: "doc.on.clipboard.fill",
+                accentColor: NotchVaultTheme.blue,
+                highlights: ["100% Local", "Smart Auto-Tag", "⌘⇧V Quick Search"],
+                actionTitle: "Create Clip",
+                actionIcon: "plus",
+                action: { showNewSnippetSheet = true },
+                secondaryTitle: "Open Settings",
+                secondaryIcon: "gearshape",
+                secondaryAction: { route = .settings }
+            )
         }
     }
 
@@ -1179,8 +1229,40 @@ public struct WorkspaceView: View {
             : secrets.filter { selectedItemIDs.contains($0.id) }
         let showCheckbox = isSelectMode || !selectedItemIDs.isEmpty
         let listAnim = (reduceMotion || store.settings.reduceMotionOverride) ? nil : NotchVaultMotion.crisp
+        let isLight = colorScheme == .light
 
-        return HSplitView {
+        return Group {
+            if secrets.isEmpty {
+                Group {
+                    if !store.searchQuery.isEmpty {
+                        HeroEmptyStateView(
+                            title: "No Matching Secrets",
+                            message: "No encrypted secrets matched “\(store.searchQuery)”.",
+                            icon: "magnifyingglass",
+                            accentColor: NotchVaultTheme.mint,
+                            actionTitle: "Clear Search",
+                            actionIcon: "xmark.circle",
+                            action: { store.searchQuery = "" }
+                        )
+                    } else {
+                        HeroEmptyStateView(
+                            title: "Vault is Empty",
+                            message: "Detected passwords, API keys, and tokens are encrypted with AES-256-GCM using your macOS Keychain and masked in previews.",
+                            icon: "lock.shield.fill",
+                            accentColor: NotchVaultTheme.mint,
+                            highlights: ["AES-256-GCM", "Touch ID Reveal", "30s Auto-Clear"],
+                            actionTitle: "Add Secret",
+                            actionIcon: "plus",
+                            action: { showAddSecretSheet = true },
+                            secondaryTitle: "Privacy Settings",
+                            secondaryIcon: "gearshape",
+                            secondaryAction: { route = .settings }
+                        )
+                    }
+                }
+                .background(NotchVaultTheme.canvas(isLight: isLight))
+            } else {
+                HSplitView {
             ZStack(alignment: .bottom) {
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
@@ -1221,16 +1303,7 @@ public struct WorkspaceView: View {
                     }
 
                     if secrets.isEmpty {
-                        ContentUnavailableView {
-                            Label("Vault is Empty", systemImage: "lock.shield")
-                        } description: {
-                            Text("Detected passwords, API keys, and tokens are encrypted here and masked in previews.")
-                        } actions: {
-                            Button("Add Secret") { showAddSecretSheet = true }
-                                .nativeGlassProminentButton()
-                                .controlSize(.small)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Spacer()
                     } else {
                         ScrollView {
                             LazyVStack(spacing: 4) {
@@ -1302,7 +1375,7 @@ public struct WorkspaceView: View {
             }
             .animation(listAnim, value: showCheckbox)
             .animation(listAnim, value: selectedInView.count)
-            .background(NotchVaultTheme.listCanvas(isLight: colorScheme == .light))
+            .background(NotchVaultTheme.listCanvas(isLight: isLight))
             .frame(minWidth: 300, idealWidth: 356, maxWidth: 440)
 
             Group {
@@ -1325,14 +1398,18 @@ public struct WorkspaceView: View {
                         revealedPlaintext: revealedSecrets[item.id]
                     )
                 } else {
-                    ContentUnavailableView(
-                        "Zero Plaintext Storage",
-                        systemImage: "lock.shield",
-                        description: Text("Add or copy a secret to encrypt it with AES-256-GCM using your macOS Keychain.")
+                    HeroEmptyStateView(
+                        title: "Select a Secret",
+                        message: "Choose an encrypted entry on the left to inspect or reveal it with Touch ID.",
+                        icon: "lock.shield.fill",
+                        accentColor: NotchVaultTheme.mint
                     )
                 }
             }
+            .background(NotchVaultTheme.canvas(isLight: isLight))
             .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+        }
+            }
         }
         .onDisappear {
             revealHideTasks.values.forEach { $0.cancel() }
@@ -1461,12 +1538,20 @@ public struct WorkspaceView: View {
                 }
 
                 if store.nonEmptyVisibleCollections.isEmpty {
-                    ContentUnavailableView(
-                        "No Active Collections",
-                        systemImage: "folder",
-                        description: Text("Select categories in Manage Categories — they appear here automatically once a matching clip is copied.")
+                    HeroEmptyStateView(
+                        title: "No Active Collections",
+                        message: "Enable categories in Manage Categories — collections appear here automatically once a matching clip is copied.",
+                        icon: "folder.badge.plus",
+                        accentColor: NotchVaultTheme.indigo,
+                        highlights: ["Auto-Categorized", "Empty Hidden"],
+                        actionTitle: "Manage Categories",
+                        actionIcon: "checklist",
+                        action: { showNewCollectionSheet = true },
+                        secondaryTitle: "Auto-Organize",
+                        secondaryIcon: "sparkles",
+                        secondaryAction: { store.runAutoOrganizeWithFeedback() }
                     )
-                    .padding(.top, 48)
+                    .padding(.top, 36)
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 215), spacing: 14)], spacing: 14) {
                         ForEach(store.nonEmptyVisibleCollections) { col in
@@ -1482,6 +1567,7 @@ public struct WorkspaceView: View {
             }
             .padding(22)
         }
+        .background(NotchVaultTheme.canvas(isLight: colorScheme == .light))
         .navigationTitle("Collections")
     }
 

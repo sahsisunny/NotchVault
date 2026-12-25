@@ -373,9 +373,9 @@ export function NotchStudioSection() {
           </div>
 
           {/* Interactive Controls Grid (Mirrors real SettingsView -> Notch tab) */}
-          <div className="grid gap-6 border-t border-white/10 bg-[#0D111A] p-5 sm:p-7 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 border-t border-white/10 bg-[#0D111A] p-5 sm:p-7 lg:grid-cols-2">
             {/* Presets + Ruler Sliders */}
-            <div className="space-y-4">
+            <div className="min-w-0 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-slate-400">
                   Dimensions

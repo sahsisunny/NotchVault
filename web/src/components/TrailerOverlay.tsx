@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  ExternalLink,
   Film,
   Maximize2,
   Pause,
@@ -10,6 +11,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { getWalkthroughEmbedUrl, WALKTHROUGH_YOUTUBE_URL } from "@/lib/data";
 import { useVideoExperience } from "./VideoProvider";
 
 /**
@@ -40,20 +42,13 @@ export function TrailerOverlay() {
   const isVisible = isModal || isMini;
 
   const isDetailed = activeVideo === "detailed";
-  const src = isDetailed
-    ? "/videos/notchvault-detailed-demo.mp4"
-    : "/videos/notchvault-trailer.mp4";
-  const poster = isDetailed
-    ? "/videos/detailed-poster.jpg"
-    : "/videos/trailer-poster.jpg";
-  const vttSrc = isDetailed ? "/videos/detailed.vtt" : "/videos/trailer.vtt";
   const label = isDetailed ? "Full Walkthrough (4:32)" : "Trailer (1:11)";
 
-  // Pause & close cleanly when dismissed
+  // Pause & close cleanly when dismissed (or when switched to YouTube walkthrough)
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
-    if (mode === "dismissed" || mode === "hidden") {
+    if (mode === "dismissed" || mode === "hidden" || isDetailed) {
       vid.pause();
     } else if (mode === "modal") {
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -61,7 +56,7 @@ export function TrailerOverlay() {
         vid.play().catch(() => {});
       }
     }
-  }, [mode]);
+  }, [mode, isDetailed]);
 
   // Escape minimizes modal -> floating window (never skips the floating step)
   useEffect(() => {
@@ -85,17 +80,18 @@ export function TrailerOverlay() {
     };
   }, [isModal]);
 
-  // Handle switching between Trailer <-> Detailed Demo seamlessly
+  // Handle switching between Trailer (local MP4) <-> Detailed Demo (YouTube) seamlessly
   const handleSwitch = (next: "trailer" | "detailed") => {
     if (next === activeVideo) return;
     switchVideo(next);
-    window.setTimeout(() => {
-      const vid = videoRef.current;
-      if (vid) {
-        vid.load();
-        vid.play().catch(() => {});
-      }
-    }, 40);
+    if (next === "trailer") {
+      window.setTimeout(() => {
+        const vid = videoRef.current;
+        if (vid) {
+          vid.play().catch(() => {});
+        }
+      }, 40);
+    }
   };
 
   const togglePlay = () => {
@@ -217,33 +213,44 @@ export function TrailerOverlay() {
           </div>
         </div>
 
-        {/* Single Persistent Video Surface */}
+        {/* Video Surface: local Trailer MP4 or privacy-enhanced YouTube Walkthrough */}
         <div className="relative bg-black">
           <video
             ref={videoRef}
-            src={src}
-            poster={poster}
+            src="/videos/notchvault-trailer.mp4"
+            poster="/videos/trailer-poster.jpg"
             width={1920}
             height={1080}
             controls={isModal}
             muted={muted}
             playsInline
-            preload={isModal ? "metadata" : "none"}
+            preload={isModal && !isDetailed ? "metadata" : "none"}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
             onClick={isMini ? togglePlay : undefined}
-            className={`aspect-video w-full object-contain ${isMini ? "cursor-pointer" : ""}`}
+            className={`aspect-video w-full object-contain ${isDetailed ? "hidden" : ""} ${isMini ? "cursor-pointer" : ""}`}
           >
             <track
-              src={vttSrc}
+              src="/videos/trailer.vtt"
               kind="captions"
               srcLang="en"
               label="English"
             />
           </video>
 
-          {/* Prominent Unmute Pill when playing muted */}
-          {muted && (
+          {isDetailed && isVisible && (
+            <iframe
+              src={getWalkthroughEmbedUrl({ autoplay: true })}
+              title="NotchVault Full Walkthrough on YouTube"
+              className="aspect-video w-full border-0 bg-black"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerPolicy="strict-origin-when-cross-origin"
+              allowFullScreen
+            />
+          )}
+
+          {/* Prominent Unmute Pill when playing local trailer muted */}
+          {!isDetailed && muted && (
             <button
               type="button"
               onClick={toggleMute}
@@ -273,6 +280,17 @@ export function TrailerOverlay() {
                     : "Watch Full Walkthrough (4:32)"}
                 </span>
               </button>
+              {isDetailed && (
+                <a
+                  href={WALKTHROUGH_YOUTUBE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/12"
+                >
+                  <span>YouTube</span>
+                  <ExternalLink size={11} aria-hidden="true" />
+                </a>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -295,30 +313,44 @@ export function TrailerOverlay() {
         ) : (
           <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-[#0A0E17] px-3 py-2">
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={togglePlay}
-                aria-label={playing ? "Pause video" : "Play video"}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-[#2563EB]"
-              >
-                {playing ? (
-                  <Pause size={12} aria-hidden="true" />
-                ) : (
-                  <Play size={12} fill="currentColor" aria-hidden="true" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={muted ? "Unmute narration" : "Mute narration"}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20"
-              >
-                {muted ? (
-                  <VolumeX size={12} aria-hidden="true" />
-                ) : (
-                  <Volume2 size={12} aria-hidden="true" />
-                )}
-              </button>
+              {isDetailed ? (
+                <a
+                  href={WALKTHROUGH_YOUTUBE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-[10.5px] font-semibold text-white hover:bg-[#2563EB]"
+                >
+                  <span>YouTube</span>
+                  <ExternalLink size={10} aria-hidden="true" />
+                </a>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={togglePlay}
+                    aria-label={playing ? "Pause video" : "Play video"}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-[#2563EB]"
+                  >
+                    {playing ? (
+                      <Pause size={12} aria-hidden="true" />
+                    ) : (
+                      <Play size={12} fill="currentColor" aria-hidden="true" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    aria-label={muted ? "Unmute narration" : "Mute narration"}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20"
+                  >
+                    {muted ? (
+                      <VolumeX size={12} aria-hidden="true" />
+                    ) : (
+                      <Volume2 size={12} aria-hidden="true" />
+                    )}
+                  </button>
+                </>
+              )}
             </div>
 
             <button

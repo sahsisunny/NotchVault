@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, Download, ExternalLink, Terminal } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, ShieldAlert, Terminal } from "lucide-react";
 import { REPO_URL } from "@/lib/data";
 import {
   FALLBACK_RELEASE,
@@ -12,6 +12,8 @@ import {
 
 const BUILD_CMD =
   "git clone https://github.com/sahsisunny/NotchVault.git && cd NotchVault && ./scripts/package-app.sh";
+const GATEKEEPER_CMD =
+  "xattr -dr com.apple.quarantine /Applications/NotchVault.app";
 
 export function DownloadSection({
   release = FALLBACK_RELEASE,
@@ -19,7 +21,9 @@ export function DownloadSection({
   release?: ReleaseInfo;
 }) {
   const [copied, setCopied] = useState(false);
+  const [copiedGatekeeper, setCopiedGatekeeper] = useState(false);
 
+  const hasDirectAsset = Boolean(release.primaryAsset?.downloadUrl);
   const primaryHref = release.primaryAsset?.downloadUrl ?? release.releaseUrl;
   const assetSize = release.primaryAsset
     ? formatBytes(release.primaryAsset.sizeBytes)
@@ -32,10 +36,16 @@ export function DownloadSection({
     window.setTimeout(() => setCopied(false), 1600);
   };
 
+  const handleCopyGatekeeper = () => {
+    navigator.clipboard?.writeText(GATEKEEPER_CMD).catch(() => {});
+    setCopiedGatekeeper(true);
+    window.setTimeout(() => setCopiedGatekeeper(false), 1600);
+  };
+
   return (
     <section
       id="download"
-      className="bg-porcelain-grid scroll-mt-14 px-4 py-20 sm:px-6 lg:px-8 lg:py-24"
+      className="bg-porcelain-grid scroll-mt-14 overflow-x-clip px-4 py-20 sm:px-6 lg:px-8 lg:py-24"
     >
       <div className="nv-card-light relative mx-auto max-w-4xl overflow-hidden rounded-[32px] p-8 text-center sm:p-12">
         <div
@@ -60,7 +70,7 @@ export function DownloadSection({
             <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 px-3 py-1 font-mono text-[11px] font-semibold text-[#059669]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" aria-hidden="true" />
               <span>
-                Latest on GitHub · {release.tagName}
+                Latest Release · {release.tagName}
                 {published ? ` · ${published}` : ""}
                 {release.totalDownloads > 0
                   ? ` · ${release.totalDownloads.toLocaleString()} downloads`
@@ -79,8 +89,9 @@ export function DownloadSection({
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
             <a
               href={primaryHref}
-              target="_blank"
-              rel="noopener noreferrer"
+              {...(hasDirectAsset
+                ? { download: release.primaryAsset?.name }
+                : { target: "_blank", rel: "noopener noreferrer" })}
               className="inline-flex h-12 items-center gap-2 rounded-full bg-[#2563EB] px-7 text-sm font-semibold text-white shadow-[0_10px_28px_-8px_rgba(37,99,235,0.6)] transition-all hover:-translate-y-0.5 hover:bg-[#1D4ED8]"
             >
               {release.primaryAsset ? (
@@ -110,14 +121,57 @@ export function DownloadSection({
             </a>
           </div>
 
-          {release.primaryAsset && (
-            <p className="mt-3 font-mono text-[11px] text-slate-500">
-              {release.primaryAsset.name} · Auto-synced from GitHub Releases
+          {/* macOS Gatekeeper First-Launch Guide */}
+          <div className="mt-7 w-full max-w-2xl rounded-2xl border border-slate-200/90 bg-[#F8FAFE] p-4 text-left sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600">
+                  <ShieldAlert size={14} aria-hidden="true" />
+                </span>
+                <h3 className="text-xs font-bold text-slate-900 sm:text-[13px]">
+                  First Launch · macOS Gatekeeper
+                </h3>
+              </div>
+              <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
+                Ad-hoc signed
+              </span>
+            </div>
+
+            <p className="mt-2.5 text-xs leading-relaxed text-slate-600 sm:text-[13px]">
+              This build isn&apos;t notarized with Apple. After dragging{" "}
+              <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-800 ring-1 ring-slate-200/80">
+                NotchVault.app
+              </code>{" "}
+              into <strong className="font-semibold text-slate-800">Applications</strong>, right-click
+              the app and choose <strong className="font-semibold text-slate-800">Open</strong> (or
+              allow it under{" "}
+              <strong className="font-semibold text-slate-800">
+                System Settings → Privacy &amp; Security → Open Anyway
+              </strong>
+              ), or run:
             </p>
-          )}
+
+            <div className="mt-3 flex min-w-0 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-[#0F172A] px-3.5 py-2.5 text-white">
+              <code className="min-w-0 truncate font-mono text-[11.5px] text-slate-100">
+                {GATEKEEPER_CMD}
+              </code>
+              <button
+                type="button"
+                onClick={handleCopyGatekeeper}
+                aria-label="Copy Gatekeeper Terminal command"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/10 text-slate-200 transition-colors hover:bg-white/20"
+              >
+                {copiedGatekeeper ? (
+                  <Check size={13} className="text-[#34D399]" />
+                ) : (
+                  <Copy size={13} />
+                )}
+              </button>
+            </div>
+          </div>
 
           {/* Copyable Build Command */}
-          <div className="mt-6 flex w-full max-w-2xl items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-[#0F172A] px-4 py-3 text-left text-white shadow-inner">
+          <div className="mt-4 flex w-full max-w-2xl items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-[#0F172A] px-4 py-3 text-left text-white shadow-inner">
             <div className="flex min-w-0 items-center gap-2.5">
               <Terminal size={14} className="shrink-0 text-[#10B981]" aria-hidden="true" />
               <code className="truncate font-mono text-xs text-slate-100">{BUILD_CMD}</code>
@@ -132,7 +186,7 @@ export function DownloadSection({
             </button>
           </div>
           <p className="mt-2 font-mono text-[11px] text-slate-500">
-            Outputs signed dist/NotchVault.app
+            Outputs ad-hoc signed dist/NotchVault.app
           </p>
         </div>
       </div>

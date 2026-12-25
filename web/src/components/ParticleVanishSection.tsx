@@ -83,7 +83,7 @@ function VanishRow({
       ? ["#FCD34D", "#F59E0B", "#D97706", "#FEF08A", "#FFFBEB"]
       : ["#0F172A", "#1E293B", "#2563EB", "#475569", "#4F46E5"];
 
-    const particles = Array.from({ length: 165 }, () => {
+    const particles = Array.from({ length: 170 }, () => {
       const ox = rng();
       const oy = 0.06 + rng() * 0.88;
       const birth = Math.max(0, Math.min(0.64, ox * 0.56 + (rng() * 0.07 - 0.025)));
@@ -169,10 +169,10 @@ function VanishRow({
   }, [deleting, item.id, item.seed, onRemoved]);
 
   return (
-    <div className="relative">
+    <div className="relative w-full min-w-0">
       <div
         ref={cardRef}
-        className={`flex items-center gap-3 rounded-2xl border px-4 py-3.5 transition-colors ${
+        className={`flex w-full min-w-0 items-center gap-3 rounded-2xl border px-3.5 py-3 transition-colors sm:px-4 sm:py-3.5 ${
           darkMode
             ? "border-white/10 bg-[#171D2B] text-white"
             : "border-slate-200/90 bg-white text-slate-900 shadow-xs"
@@ -226,8 +226,8 @@ export function ParticleVanishSection() {
         darkMode ? "bg-[#0B0F19] text-white" : "bg-[#F8FAFE] text-slate-900"
       }`}
     >
-      <div className="mx-auto grid max-w-5xl items-center gap-10 lg:grid-cols-[0.9fr_1.1fr]">
-        <div className="scroll-reveal-band">
+      <div className="mx-auto grid max-w-5xl grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="scroll-reveal-band min-w-0">
           <p
             className={`mb-3 font-mono text-[11.5px] font-semibold uppercase tracking-[0.16em] ${
               darkMode ? "text-[#FCD34D]" : "text-[#2563EB]"
@@ -267,7 +267,7 @@ export function ParticleVanishSection() {
           </div>
         </div>
 
-        <div className="min-h-[260px] space-y-2.5">
+        <div className="min-h-[260px] min-w-0 space-y-2.5">
           {items.length === 0 ? (
             <div
               className={`flex h-[240px] flex-col items-center justify-center rounded-2xl border border-dashed text-center ${

@@ -216,39 +216,168 @@ public struct HighlightedText: View {
     }
 }
 
-// MARK: - Native macOS Empty State (Replaces 3D Floating Card Stack)
+// MARK: - Unified Concept D Empty State
 
 public struct HeroEmptyStateView: View {
     let title: String
     let message: String
+    var icon: String = "doc.on.clipboard"
+    var accentColor: Color = NotchVaultTheme.blue
+    var highlights: [String] = []
+    var compact: Bool = false
     var actionTitle: String? = nil
+    var actionIcon: String? = nil
     var action: (() -> Void)? = nil
+    var secondaryTitle: String? = nil
+    var secondaryIcon: String? = nil
+    var secondaryAction: (() -> Void)? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var isLight: Bool { colorScheme == .light }
 
     public init(
         title: String,
         message: String,
+        icon: String = "doc.on.clipboard",
+        accentColor: Color = NotchVaultTheme.blue,
+        highlights: [String] = [],
+        compact: Bool = false,
         actionTitle: String? = nil,
-        action: (() -> Void)? = nil
+        actionIcon: String? = nil,
+        action: (() -> Void)? = nil,
+        secondaryTitle: String? = nil,
+        secondaryIcon: String? = nil,
+        secondaryAction: (() -> Void)? = nil
     ) {
         self.title = title
         self.message = message
+        self.icon = icon
+        self.accentColor = accentColor
+        self.highlights = highlights
+        self.compact = compact
         self.actionTitle = actionTitle
+        self.actionIcon = actionIcon
         self.action = action
+        self.secondaryTitle = secondaryTitle
+        self.secondaryIcon = secondaryIcon
+        self.secondaryAction = secondaryAction
     }
 
     public var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: "doc.on.clipboard")
-        } description: {
-            Text(message)
-        } actions: {
-            if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .nativeGlassProminentButton()
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
+        VStack(spacing: compact ? 12 : 16) {
+            // Soft tinted icon badge with subtle ambient glow
+            ZStack {
+                Circle()
+                    .fill(accentColor.opacity(isLight ? 0.12 : 0.18))
+                    .frame(width: compact ? 64 : 84, height: compact ? 64 : 84)
+                    .blur(radius: compact ? 12 : 18)
+
+                RoundedRectangle(cornerRadius: compact ? 14 : 18, style: .continuous)
+                    .fill(accentColor.opacity(isLight ? 0.12 : 0.20))
+                    .frame(width: compact ? 48 : 62, height: compact ? 48 : 62)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: compact ? 14 : 18, style: .continuous)
+                            .strokeBorder(accentColor.opacity(isLight ? 0.24 : 0.36), lineWidth: 0.9)
+                    )
+                    .shadow(color: accentColor.opacity(isLight ? 0.14 : 0.24), radius: 10, y: 4)
+
+                Image(systemName: icon)
+                    .font(.system(size: compact ? 20 : 25, weight: .semibold))
+                    .foregroundStyle(accentColor)
+            }
+
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: compact ? 14.5 : 18, weight: .bold))
+                    .foregroundStyle(.primary)
+                Text(message)
+                    .font(.system(size: compact ? 12 : 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(2)
+                    .frame(maxWidth: compact ? 300 : 390)
+            }
+
+            if !highlights.isEmpty {
+                HStack(spacing: 7) {
+                    ForEach(highlights, id: \.self) { label in
+                        Text(label)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 9.5)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(NotchVaultTheme.card(isLight: isLight))
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(NotchVaultTheme.cardBorder(isLight: isLight), lineWidth: 0.7)
+                            )
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            if actionTitle != nil || secondaryTitle != nil {
+                HStack(spacing: 10) {
+                    if let secondaryTitle, let secondaryAction {
+                        Button(action: secondaryAction) {
+                            HStack(spacing: 6) {
+                                if let secondaryIcon {
+                                    Image(systemName: secondaryIcon)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(secondaryTitle)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(.primary)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(height: compact ? 30 : 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(NotchVaultTheme.card(isLight: isLight))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(NotchVaultTheme.cardBorder(isLight: isLight), lineWidth: 0.8)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let actionTitle, let action {
+                        Button(action: action) {
+                            HStack(spacing: 6) {
+                                if let actionIcon {
+                                    Image(systemName: actionIcon)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                                Text(actionTitle)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .frame(height: compact ? 30 : 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(accentColor)
+                            )
+                            .shadow(
+                                color: accentColor.opacity(isLight ? 0.28 : 0.38),
+                                radius: 8,
+                                y: 2.5
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 2)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, compact ? 16 : 32)
+        .padding(.vertical, compact ? 22 : 40)
+        .frame(maxWidth: .infinity, maxHeight: compact ? nil : .infinity)
     }
 }

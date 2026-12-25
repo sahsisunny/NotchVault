@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import NotchVaultCore
 
@@ -26,9 +27,27 @@ public struct QuickPopupView: View {
         }
     }
 
+    private var shouldReduceMotion: Bool {
+        reduceMotion || store.settings.reduceMotionOverride
+    }
+
+    private var visibleFilterChips: [(group: ContentFilterGroup, count: Int)] {
+        store.activeProfile.visibleFilterGroups.compactMap { group in
+            let count = store.matchingCount(for: group)
+            guard group == .all || count > 0 || store.activeFilterGroup == group else {
+                return nil
+            }
+            return (group, count)
+        }
+    }
+
     public var body: some View {
+        let searchBorder = searchFocused
+            ? NotchVaultTheme.blue.opacity(isLight ? 0.65 : 0.78)
+            : (isLight ? Color.black.opacity(0.10) : Color.white.opacity(0.12))
+
         VStack(spacing: 0) {
-            // Liquid Glass Search Field
+            // Crisp Search Field
             HStack(spacing: 10) {
                 NotchVaultPrismBadge(size: 22)
                 TextField("Search clips, types (json, sql, jwt, file), or apps…", text: $store.searchQuery)
@@ -42,67 +61,70 @@ public struct QuickPopupView: View {
                         store.searchQuery = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5))
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .help("Clear search")
+                    .accessibilityLabel("Clear search")
                 }
 
                 keyCap("ESC")
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .glassInputField(cornerRadius: 12)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isLight ? Color.white : Color.white.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(searchBorder, lineWidth: searchFocused ? 1.2 : 0.8)
+            )
+            .shadow(
+                color: searchFocused ? NotchVaultTheme.blue.opacity(isLight ? 0.12 : 0.22) : .clear,
+                radius: 6,
+                y: 1
+            )
             .padding(.horizontal, 14)
             .padding(.top, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 10)
 
-            // Compact Liquid Glass Filter Chip Bar
+            // Color-Coded Category Filter Bar (hides empty 0-count noise automatically)
             ScrollView(.horizontal, showsIndicators: false) {
-                GlassGroup(spacing: 5) {
-                    HStack(spacing: 5) {
-                        ForEach(store.activeProfile.visibleFilterGroups) { group in
-                            let isActive = store.activeFilterGroup == group
-                            Button {
-                                withAnimation(reduceMotion ? nil : NotchVaultMotion.pillSlide) {
-                                    store.activeFilterGroup = group
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: group.systemImage)
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                    Text(group.rawValue)
-                                        .font(.system(size: 11, weight: isActive ? .semibold : .medium))
-                                    Text("\(store.count(for: group))")
-                                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(isActive ? NotchVaultTheme.blue : Color.secondary)
-                                }
-                                .foregroundStyle(isActive ? .primary : .secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
+                HStack(spacing: 6) {
+                    ForEach(visibleFilterChips, id: \.group.id) { entry in
+                        QuickFilterChip(
+                            group: entry.group,
+                            count: entry.count,
+                            isActive: store.activeFilterGroup == entry.group,
+                            isLight: isLight,
+                            tint: Self.groupColor(for: entry.group),
+                            reduceMotion: shouldReduceMotion,
+                            namespace: filterNamespace
+                        ) {
+                            withAnimation(shouldReduceMotion ? nil : NotchVaultMotion.pillSlide) {
+                                store.activeFilterGroup = entry.group
                             }
-                            .buttonStyle(.plain)
-                            .nativeGlassChip(
-                                isActive: isActive,
-                                tint: NotchVaultTheme.blue,
-                                morphID: isActive ? "quickActiveChip" : nil,
-                                namespace: filterNamespace
-                            )
                         }
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.bottom, 9)
+                .padding(.bottom, 11)
             }
 
             Divider()
+                .opacity(isLight ? 0.7 : 0.9)
 
             // Split List + Recessed Code Preview
             if store.filteredItems.isEmpty {
                 HeroEmptyStateView(
                     title: "No Matching Clips",
                     message: "Try searching by keyword, format (json, jwt, sql), or switch filter category.",
-                    actionTitle: "Clear Filters"
+                    icon: "magnifyingglass",
+                    accentColor: NotchVaultTheme.blue,
+                    actionTitle: "Clear Filters",
+                    actionIcon: "xmark.circle"
                 ) {
                     store.searchQuery = ""
                     store.activeFilterGroup = .all
@@ -138,8 +160,8 @@ public struct QuickPopupView: View {
                     .frame(width: 344)
 
                     Rectangle()
-                        .fill(Color.white.opacity(0.09))
-                        .frame(width: 0.7)
+                        .fill(isLight ? Color.black.opacity(0.08) : Color.white.opacity(0.09))
+                        .frame(width: 0.75)
 
                     // Right live preview
                     if let selected = store.selectedItem {
@@ -167,9 +189,10 @@ public struct QuickPopupView: View {
                 hint("⌘P", "Pin")
                 hint("⌘⌫", "Delete")
                 Spacer()
-                Text("\(store.filteredItems.count) items")
+                Text("\(store.filteredItems.count) \(store.filteredItems.count == 1 ? "item" : "items")")
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(.tertiary)
+                    .contentTransition(.numericText())
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
@@ -385,17 +408,23 @@ public struct QuickPopupView: View {
 
                 Spacer()
 
-                miniIconButton(
+                QuickIconButton(
                     systemName: item.isPinned ? "pin.slash.fill" : "pin",
-                    tint: item.isPinned ? NotchVaultTheme.amber : .secondary,
+                    activeTint: NotchVaultTheme.amber,
+                    isActive: item.isPinned,
+                    isLight: isLight,
+                    reduceMotion: shouldReduceMotion,
                     help: item.isPinned ? "Unpin (⌘P)" : "Pin (⌘P)"
                 ) {
                     store.togglePin(item)
                 }
 
-                miniIconButton(
+                QuickIconButton(
                     systemName: "trash",
-                    tint: .secondary,
+                    activeTint: NotchVaultTheme.coral,
+                    isActive: false,
+                    isLight: isLight,
+                    reduceMotion: shouldReduceMotion,
                     help: "Delete (⌘⌫)"
                 ) {
                     store.deleteItem(item)
@@ -487,34 +516,30 @@ public struct QuickPopupView: View {
                     .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.7)
             )
 
-            // Compact Liquid Glass footer action buttons
-            GlassGroup(spacing: 6) {
-                HStack(spacing: 6) {
-                    Button {
-                        store.copyItem(item)
-                        onClose()
-                    } label: {
-                        Label("Copy", systemImage: "doc.on.doc.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .nativeGlassProminentButton()
-                    .tint(NotchVaultTheme.blue)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
+            // Explicit Concept D Action Buttons (crisp contrast in Light & Dark)
+            HStack(spacing: 8) {
+                QuickPrimaryButton(
+                    title: "Copy",
+                    systemImage: "doc.on.doc.fill",
+                    shortcut: "↵",
+                    reduceMotion: shouldReduceMotion
+                ) {
+                    store.copyItem(item)
+                    onClose()
+                }
 
-                    if let transformTitle = transformLabel(for: item.kind) {
-                        Button {
-                            if store.copyTransformed(item) {
-                                onClose()
-                            }
-                        } label: {
-                            Label(transformTitle, systemImage: "wand.and.stars")
-                                .font(.system(size: 11, weight: .medium))
+                if let transform = transformMeta(for: item.kind) {
+                    QuickSecondaryButton(
+                        title: transform.title,
+                        systemImage: transform.icon,
+                        shortcut: "⇧↵",
+                        accent: item.kind.badgeColor,
+                        isLight: isLight,
+                        reduceMotion: shouldReduceMotion
+                    ) {
+                        if store.copyTransformed(item) {
+                            onClose()
                         }
-                        .nativeGlassButton()
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
                     }
                 }
             }
@@ -522,29 +547,27 @@ public struct QuickPopupView: View {
         .padding(16)
     }
 
-    private func transformLabel(for kind: ContentKind) -> String? {
+    private func transformMeta(for kind: ContentKind) -> (title: String, icon: String)? {
         switch kind {
-        case .json: return "Format"
-        case .sql: return "Format"
-        case .url: return "Clean"
-        case .hexColor: return "RGB"
-        case .jwt: return "Payload"
-        case .timestamp: return "Date"
+        case .json: return ("Format", "text.alignleft")
+        case .sql: return ("Format", "text.alignleft")
+        case .url: return ("Clean", "link")
+        case .hexColor: return ("RGB", "paintpalette")
+        case .jwt: return ("Payload", "key.viewfinder")
+        case .timestamp: return ("Date", "clock")
         default: return nil
         }
     }
 
-    private func miniIconButton(systemName: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 20, height: 20)
+    static func groupColor(for group: ContentFilterGroup) -> Color {
+        switch group {
+        case .all: return NotchVaultTheme.blue
+        case .code: return NotchVaultTheme.indigo
+        case .data: return NotchVaultTheme.mint
+        case .web: return NotchVaultTheme.cyan
+        case .media: return NotchVaultTheme.coral
+        case .system: return NotchVaultTheme.amber
         }
-        .nativeGlassButton()
-        .buttonBorderShape(.circle)
-        .controlSize(.small)
-        .help(help)
     }
 
     private func keyCap(_ text: String) -> some View {
@@ -564,5 +587,314 @@ public struct QuickPopupView: View {
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+// MARK: - Explicit Concept D Controls for Quick Popup
+
+private struct QuickFilterChip: View {
+    let group: ContentFilterGroup
+    let count: Int
+    let isActive: Bool
+    let isLight: Bool
+    let tint: Color
+    let reduceMotion: Bool
+    let namespace: Namespace.ID
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @State private var didPushCursor = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: group.systemImage)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(isActive ? .white : tint)
+
+                Text(group.rawValue)
+                    .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
+                    .foregroundStyle(isActive ? .white : (isHovered ? .primary : .secondary))
+
+                Text("\(count)")
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(isActive ? .white : (isHovered ? tint : .secondary))
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                isActive
+                                    ? Color.white.opacity(0.22)
+                                    : (isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.08))
+                            )
+                    )
+                    .contentTransition(.numericText())
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 7)
+            .frame(height: 28)
+            .background {
+                ZStack {
+                    Capsule(style: .continuous)
+                        .fill(
+                            isHovered
+                                ? tint.opacity(isLight ? 0.08 : 0.14)
+                                : (isLight ? Color.black.opacity(0.04) : Color.white.opacity(0.055))
+                        )
+                    if isActive {
+                        Capsule(style: .continuous)
+                            .fill(tint)
+                            .matchedGeometryEffect(id: "quickActiveCategory", in: namespace)
+                            .shadow(color: tint.opacity(isLight ? 0.28 : 0.42), radius: 6, y: 2)
+                    }
+                }
+            }
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        isActive
+                            ? Color.white.opacity(0.22)
+                            : (isHovered ? tint.opacity(0.45) : (isLight ? Color.black.opacity(0.09) : Color.white.opacity(0.11))),
+                        lineWidth: 0.75
+                    )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(QuickPressStyle(reduceMotion: reduceMotion))
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                isHovered = hovering
+            }
+            setPointerCursor(hovering)
+        }
+        .onDisappear {
+            isHovered = false
+            setPointerCursor(false)
+        }
+        .accessibilityLabel("\(group.rawValue), \(count) \(count == 1 ? "clip" : "clips")")
+        .accessibilityAddTraits(isActive ? [.isSelected] : [])
+    }
+
+    private func setPointerCursor(_ active: Bool) {
+        if active && !didPushCursor {
+            NSCursor.pointingHand.push()
+            didPushCursor = true
+        } else if !active && didPushCursor {
+            NSCursor.pop()
+            didPushCursor = false
+        }
+    }
+}
+
+private struct QuickIconButton: View {
+    let systemName: String
+    let activeTint: Color
+    let isActive: Bool
+    let isLight: Bool
+    let reduceMotion: Bool
+    let help: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @State private var didPushCursor = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let tinted = isActive || isHovered
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tinted ? activeTint : .secondary)
+                .frame(width: 28, height: 28)
+                .background(
+                    shape.fill(
+                        tinted
+                            ? activeTint.opacity(isLight ? 0.12 : 0.20)
+                            : (isLight ? Color.black.opacity(0.04) : Color.white.opacity(0.07))
+                    )
+                )
+                .overlay(
+                    shape.strokeBorder(
+                        tinted
+                            ? activeTint.opacity(isLight ? 0.42 : 0.52)
+                            : (isLight ? Color.black.opacity(0.09) : Color.white.opacity(0.11)),
+                        lineWidth: 0.75
+                    )
+                )
+                .contentShape(shape)
+        }
+        .buttonStyle(QuickPressStyle(reduceMotion: reduceMotion))
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.13)) {
+                isHovered = hovering
+            }
+            setPointerCursor(hovering)
+        }
+        .onDisappear {
+            isHovered = false
+            setPointerCursor(false)
+        }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private func setPointerCursor(_ active: Bool) {
+        if active && !didPushCursor {
+            NSCursor.pointingHand.push()
+            didPushCursor = true
+        } else if !active && didPushCursor {
+            NSCursor.pop()
+            didPushCursor = false
+        }
+    }
+}
+
+private struct QuickPrimaryButton: View {
+    let title: String
+    let systemImage: String
+    let shortcut: String
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @State private var didPushCursor = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(shortcut)
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(Color.white.opacity(0.20), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity)
+            .frame(height: 36)
+            .background(
+                shape.fill(isHovered ? Color(hex: "#1D4ED8") : NotchVaultTheme.blue)
+            )
+            .overlay(
+                shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+            )
+            .shadow(
+                color: NotchVaultTheme.blue.opacity(isHovered ? 0.42 : 0.28),
+                radius: isHovered ? 10 : 6,
+                y: 2
+            )
+            .contentShape(shape)
+        }
+        .buttonStyle(QuickPressStyle(reduceMotion: reduceMotion))
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.13)) {
+                isHovered = hovering
+            }
+            setPointerCursor(hovering)
+        }
+        .onDisappear {
+            isHovered = false
+            setPointerCursor(false)
+        }
+    }
+
+    private func setPointerCursor(_ active: Bool) {
+        if active && !didPushCursor {
+            NSCursor.pointingHand.push()
+            didPushCursor = true
+        } else if !active && didPushCursor {
+            NSCursor.pop()
+            didPushCursor = false
+        }
+    }
+}
+
+private struct QuickSecondaryButton: View {
+    let title: String
+    let systemImage: String
+    let shortcut: String
+    let accent: Color
+    let isLight: Bool
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @State private var didPushCursor = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isHovered ? accent : .primary)
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(shortcut)
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 36)
+            .background(
+                shape.fill(
+                    isHovered
+                        ? accent.opacity(isLight ? 0.10 : 0.16)
+                        : (isLight ? Color.white : Color.white.opacity(0.08))
+                )
+            )
+            .overlay(
+                shape.strokeBorder(
+                    isHovered
+                        ? accent.opacity(isLight ? 0.45 : 0.55)
+                        : (isLight ? Color.black.opacity(0.11) : Color.white.opacity(0.14)),
+                    lineWidth: 0.8
+                )
+            )
+            .contentShape(shape)
+        }
+        .buttonStyle(QuickPressStyle(reduceMotion: reduceMotion))
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.13)) {
+                isHovered = hovering
+            }
+            setPointerCursor(hovering)
+        }
+        .onDisappear {
+            isHovered = false
+            setPointerCursor(false)
+        }
+    }
+
+    private func setPointerCursor(_ active: Bool) {
+        if active && !didPushCursor {
+            NSCursor.pointingHand.push()
+            didPushCursor = true
+        } else if !active && didPushCursor {
+            NSCursor.pop()
+            didPushCursor = false
+        }
+    }
+}
+
+private struct QuickPressStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: configuration.isPressed)
     }
 }

@@ -50,9 +50,7 @@ export default async function ChangelogPage() {
         </div>
 
         <p className="mt-2 text-sm text-slate-600">
-          {latest.isLive
-            ? "Synced automatically from GitHub Releases every hour."
-            : "Showing v1.0.0 notes — live GitHub releases sync automatically once published."}
+          Release notes, improvements, and downloads for NotchVault.
         </p>
 
         <div className="mt-8 space-y-5">
@@ -77,12 +75,11 @@ export default async function ChangelogPage() {
                 {rel.primaryAsset ? (
                   <a
                     href={rel.primaryAsset.downloadUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                    download={rel.primaryAsset.name}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#2563EB] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
                   >
-                    <Download size={13} aria-hidden="true" />
-                    <span>
+                    <Download size={13} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">
                       {rel.primaryAsset.name}{" "}
                       {formatBytes(rel.primaryAsset.sizeBytes) &&
                         `(${formatBytes(rel.primaryAsset.sizeBytes)})`}

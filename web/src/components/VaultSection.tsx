@@ -123,9 +123,9 @@ export function VaultSection() {
         </div>
 
         {/* Interactive Vault Workspace Replica */}
-        <div className="nv-card-dark mx-auto grid max-w-5xl overflow-hidden rounded-[26px] lg:grid-cols-[310px_minmax(0,1fr)]">
+        <div className="nv-card-dark mx-auto grid max-w-5xl grid-cols-1 overflow-hidden rounded-[26px] lg:grid-cols-[310px_minmax(0,1fr)]">
           {/* Left Secret List */}
-          <div className="border-b border-white/10 bg-[#101520] p-4 lg:border-b-0 lg:border-r">
+          <div className="min-w-0 border-b border-white/10 bg-[#101520] p-4 lg:border-b-0 lg:border-r">
             <div className="mb-3 flex items-center justify-between px-1">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
                 <Lock size={12} className="text-[#10B981]" aria-hidden="true" />

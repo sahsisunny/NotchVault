@@ -37,7 +37,7 @@ export default function PrivacyPage() {
             <h2 className="text-base font-bold text-slate-900">Local-Only Storage</h2>
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
               History, collections, settings, and images are written atomically to{" "}
-              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">
+              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs [overflow-wrap:anywhere]">
                 ~/Library/Application Support/NotchVault
               </code>
               .
@@ -61,7 +61,7 @@ export default function PrivacyPage() {
             <h2 className="text-base font-bold text-slate-900">Screen-Share Protection</h2>
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
               Option to hide NotchVault panels during screen sharing and pause monitoring anytime
-              from the notch or sidebar.
+              from the notch, menu bar, or sidebar.
             </p>
           </article>
 

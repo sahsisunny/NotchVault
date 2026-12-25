@@ -308,14 +308,23 @@ public final class ClipboardStore: ObservableObject {
         return nonVault.filter { $0.kind.filterGroup == group }.count
     }
 
+    public func matchingCount(for group: ContentFilterGroup) -> Int {
+        let matches = applySearch(items.filter { !$0.isVaultSecret }, includeFilterGroup: false)
+        if group == .all { return matches.count }
+        return matches.filter { $0.kind.filterGroup == group }.count
+    }
+
     // MARK: - Monitoring
     public func startMonitoring() {
         monitorTimer?.invalidate()
-        monitorTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.checkPasteboard()
             }
         }
+        timer.tolerance = 0.08
+        RunLoop.main.add(timer, forMode: .common)
+        monitorTimer = timer
     }
 
     public func stopMonitoring() {
@@ -1216,6 +1225,43 @@ public final class ClipboardStore: ObservableObject {
             try? await Task.sleep(nanoseconds: 780_000_000)
             performClear()
         }
+    }
+
+    /// Permanently removes all history, secrets, Keychain key, saved images, collections,
+    /// and resets every setting to factory defaults (including unregistering Launch at Login).
+    public func factoryReset() {
+        _ = clearPasteboardIfMatching(anyOf: items)
+
+        imageCache.removeAll()
+        deletingItemIDs.removeAll()
+        items.removeAll()
+        selectedItemID = nil
+        recentlyCopiedItemID = nil
+        searchQuery = ""
+        activeFilterGroup = .all
+        lastError = nil
+        isNotchExpanded = false
+        isPreviewingNotchSize = false
+
+        let freshSettings = AppSettings()
+        settings = freshSettings
+        collections = UserProfile.developer.defaultCollections
+
+        do {
+            try storage.wipeAllData()
+        } catch {
+            reportError("Could not delete all local files: \(error.localizedDescription)")
+        }
+
+        SecretVault.shared.resetKey()
+
+        if LaunchAtLoginManager.shared.isBundledApp && LaunchAtLoginManager.shared.isEnabled {
+            LaunchAtLoginManager.shared.setEnabled(false)
+        }
+
+        onShortcutsChanged?(freshSettings.quickPopupShortcut, freshSettings.workspaceShortcut)
+        refreshStorageUsage()
+        showToast("Factory reset complete")
     }
 
     public func saveSnippet(title: String, content: String, collectionID: UUID? = nil) {
