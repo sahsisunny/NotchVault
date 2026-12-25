@@ -1,0 +1,642 @@
+import CryptoKit
+import XCTest
+@testable import NotchVaultCore
+
+final class NotchVaultCoreTests: XCTestCase {
+    func testJSONDetectionFormattingAndValidation() throws {
+        let raw = #"{"b":2,"a":1}"#
+        XCTAssertEqual(ClipboardIntelligence.detect(raw).kind, .json)
+        XCTAssertNil(ClipboardIntelligence.jsonValidationError(raw))
+        let formatted = try ClipboardIntelligence.formatJSON(raw)
+        XCTAssertTrue(formatted.contains("\n"))
+        let minified = try ClipboardIntelligence.minifyJSON(formatted)
+        XCTAssertEqual(minified, #"{"a":1,"b":2}"#)
+        XCTAssertNotNil(ClipboardIntelligence.jsonValidationError(#"{"broken":}"#))
+    }
+
+    func testURLDetectionAndQueryParsing() {
+        let url = "https://notchvault.app/docs?ref=cli&tab=1#top"
+        XCTAssertEqual(ClipboardIntelligence.detect(url).kind, .url)
+        XCTAssertEqual(ClipboardIntelligence.urlDomain(url), "notchvault.app")
+        XCTAssertEqual(ClipboardIntelligence.stripURLQuery(url), "https://notchvault.app/docs")
+        let params = ClipboardIntelligence.urlQueryItems(url)
+        XCTAssertEqual(params.count, 2)
+        XCTAssertEqual(params[0].name, "ref")
+    }
+
+    func testUUIDDetection() {
+        let uuid = ClipboardIntelligence.generateUUID()
+        XCTAssertEqual(ClipboardIntelligence.detect(uuid).kind, .uuid)
+    }
+
+    func testColorDetectionHexAndRGB() {
+        let hex = ClipboardIntelligence.parseColor("#0A84FF")
+        XCTAssertNotNil(hex)
+        XCTAssertEqual(hex?.hex, "#0A84FF")
+
+        let rgb = ClipboardIntelligence.parseColor("rgb(10, 132, 255)")
+        XCTAssertNotNil(rgb)
+        XCTAssertEqual(rgb?.hex, "#0A84FF")
+    }
+
+    func testTimestampDetection() {
+        let ts = "1735100000"
+        XCTAssertEqual(ClipboardIntelligence.detect(ts).kind, .timestamp)
+        XCTAssertNotNil(ClipboardIntelligence.convertTimestamp(ts))
+    }
+
+    func testBase64RoundTrip() {
+        let text = "Hello NotchVault Clipboard!"
+        let encoded = ClipboardIntelligence.encodeBase64(text)
+        XCTAssertEqual(ClipboardIntelligence.decodeBase64(encoded), text)
+    }
+
+    func testJWTDecoding() {
+        let token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkZXZfOTk4MSIsImV4cCI6MTg5MzQ1NjAwMH0.signature_part_123"
+        XCTAssertEqual(ClipboardIntelligence.detect(token).kind, .jwt)
+        let decoded = ClipboardIntelligence.decodeJWT(token)
+        XCTAssertNotNil(decoded)
+        XCTAssertEqual(decoded?.subject, "dev_9981")
+        XCTAssertEqual(decoded?.isExpired, false)
+    }
+
+    func testSyntaxHighlighterJSONTokens() {
+        let tokens = SyntaxHighlighter.tokenize(#"{"ok":true,"n":42}"#, kind: .json)
+        XCTAssertTrue(tokens.contains(SyntaxToken(text: "\"ok\"", kind: .key)))
+        XCTAssertTrue(tokens.contains(SyntaxToken(text: "true", kind: .boolean)))
+        XCTAssertTrue(tokens.contains(SyntaxToken(text: "42", kind: .number)))
+    }
+
+    func testPrivacySecretDetection() {
+        let secret = "api_key = 'super_secret_token_12345'"
+        XCTAssertTrue(PrivacyManager.inspect(secret).isSensitive)
+        XCTAssertEqual(PrivacyManager.inspect(secret).label, "API Key")
+
+        // Real-world short GitHub token from user report
+        let ghToken = "ghp_xYz123AbC456DeF789"
+        XCTAssertTrue(PrivacyManager.inspect(ghToken).isSensitive)
+        XCTAssertEqual(PrivacyManager.inspect(ghToken).label, "Token")
+
+        XCTAssertTrue(PrivacyManager.inspect("sk-proj-1234567890abcdefghijklmnop").isSensitive)
+        XCTAssertTrue(PrivacyManager.inspect("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abcdef123456").isSensitive)
+        XCTAssertTrue(PrivacyManager.inspect("MyStr0ng!Pass99").isSensitive)
+        XCTAssertEqual(PrivacyManager.inspect("MyStr0ng!Pass99").label, "Password")
+
+        // Must NOT trigger false positives on non-secrets
+        XCTAssertFalse(PrivacyManager.inspect("Hello world").isSensitive)
+        XCTAssertFalse(PrivacyManager.inspect("task-management-service").isSensitive)
+        XCTAssertFalse(PrivacyManager.inspect("67fdbb17b49691af9f6c78d0").isSensitive)
+        XCTAssertFalse(PrivacyManager.inspect("https://example.com/docs/my-task-tracker").isSensitive)
+    }
+
+    func testFilterGroups() {
+        XCTAssertEqual(ContentKind.json.filterGroup, .data)
+        XCTAssertEqual(ContentKind.shell.filterGroup, .code)
+        XCTAssertEqual(ContentKind.url.filterGroup, .web)
+        XCTAssertEqual(ContentKind.image.filterGroup, .media)
+        XCTAssertEqual(ContentKind.fileReference.filterGroup, .system)
+    }
+
+    func testSmartCollectionMatching() {
+        let devCols = UserProfile.developer.defaultCollections
+        let sqlItem = ClipboardItem(
+            content: "SELECT e.first_name, d.name FROM employees e INNER JOIN departments d ON e.department_id = d.id;",
+            kind: .sql
+        )
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: sqlItem, in: devCols)?.name, "Queries & Database")
+
+        let jsonItem = ClipboardItem(content: #"{"status":"ok"}"#, kind: .json)
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: jsonItem, in: devCols)?.name, "API & Data")
+
+        let gitItem = ClipboardItem(content: "git rebase -i HEAD~3", kind: .shell)
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: gitItem, in: devCols)?.name, "Terminal & Git")
+
+        let dockerItem = ClipboardItem(content: "docker compose up -d", kind: .shell)
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: dockerItem, in: devCols)?.name, "Terminal & Git")
+
+        let errItem = ClipboardItem(content: "Traceback (most recent call last): TypeError: undefined", kind: .plainText)
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: errItem, in: devCols)?.name, "Errors & Logs")
+
+        let pdfFile = ClipboardItem(content: "/tmp/report.pdf", kind: .fileReference, filePaths: ["/tmp/report.pdf"])
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: pdfFile, in: devCols)?.name, "Files & Documents")
+
+        let pngFile = ClipboardItem(content: "/tmp/banner.png", kind: .fileReference, filePaths: ["/tmp/banner.png"])
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: pngFile, in: devCols)?.name, "Images & Media")
+
+        let randomItem = ClipboardItem(content: "xyz", kind: .plainText)
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: randomItem, in: devCols)?.name, "Other")
+    }
+
+    func testUserProfilesTaxonomyAndOther() {
+        XCTAssertTrue(UserProfile.developer.defaultCollections.contains { $0.name == "Other" })
+        XCTAssertTrue(UserProfile.designer.defaultCollections.contains { $0.name == "Other" })
+        XCTAssertTrue(UserProfile.student.defaultCollections.contains { $0.name == "Other" })
+        XCTAssertTrue(UserProfile.general.defaultCollections.contains { $0.name == "Other" })
+
+        let studentCols = UserProfile.student.defaultCollections
+        let formula = ClipboardItem(content: "f(x) = \\frac{a}{b} + ∑ x_i", kind: .plainText)
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: formula, in: studentCols)?.name, "Formulas & Equations")
+
+        let designerCols = UserProfile.designer.defaultCollections
+        let color = ClipboardItem(content: "#FF375F", kind: .hexColor)
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: color, in: designerCols)?.name, "Colors & Tokens")
+
+        let generalCols = UserProfile.general.defaultCollections
+        let travel = ClipboardItem(content: "Flight AI-102 PNR ABC123 Gate B4", kind: .plainText)
+        XCTAssertEqual(SmartCollectionMatcher.suggestedCollection(for: travel, in: generalCols)?.name, "Travel & Bookings")
+    }
+
+    func testSmartTagger() {
+        let swiftItem = ClipboardItem(content: "import SwiftUI\nstruct Card: View {}", kind: .code, language: "swift")
+        XCTAssertTrue(SmartTagger.suggestTags(for: swiftItem).contains("Swift"))
+
+        let secretItem = ClipboardItem(content: "password = 'my_secret_value'", kind: .plainText)
+        XCTAssertTrue(SmartTagger.suggestTags(for: secretItem).contains("Password"))
+
+        let apiItem = ClipboardItem(content: "api_key=sk-1234567890abcdefghijklmnop", kind: .plainText)
+        XCTAssertTrue(SmartTagger.suggestTags(for: apiItem).contains("API Key"))
+
+        let pdfFile = ClipboardItem(content: "/tmp/syllabus.pdf", kind: .fileReference, filePaths: ["/tmp/syllabus.pdf"])
+        XCTAssertTrue(SmartTagger.suggestTags(for: pdfFile).contains("PDF"))
+    }
+
+    func testSecretVaultEncryptionAndMasking() {
+        let key = SymmetricKey(size: .bits256)
+        let vault = SecretVault(inMemoryKey: key)
+        let secret = "sk-live-supersecret-9876543210abcdef"
+
+        guard let sealed = vault.seal(secret) else {
+            return XCTFail("Failed to seal secret")
+        }
+        XCTAssertNotEqual(sealed, secret)
+        XCTAssertFalse(sealed.contains("supersecret"))
+        XCTAssertEqual(vault.open(sealed), secret)
+
+        let masked = SecretVault.mask(secret)
+        XCTAssertTrue(masked.hasPrefix("sk-"))
+        XCTAssertTrue(masked.hasSuffix("cdef"))
+        XCTAssertTrue(masked.contains("•"))
+        XCTAssertFalse(masked.contains("supersecret"))
+
+        let shortMasked = SecretVault.mask("pass12")
+        XCTAssertFalse(shortMasked.contains("pass12"))
+    }
+
+    func testCollectionCatalogIncludesAllProfilesWithoutDuplicates() {
+        let all = ClipboardCollection.allCatalogCollections
+        let names = all.map { $0.name.lowercased() }
+        XCTAssertEqual(ClipboardCollection.catalogSections.count, 6)
+        XCTAssertEqual(Set(names).count, all.count)
+        XCTAssertEqual(all.count, 29)
+        for col in all {
+            XCTAssertNotEqual(SmartCollectionMatcher.ruleSummary(for: col.name), "Custom collection", "Missing summary for \(col.name)")
+        }
+        XCTAssertTrue(names.contains("queries & database"))
+        XCTAssertTrue(names.contains("colors & tokens"))
+        XCTAssertTrue(names.contains("formulas & equations"))
+        XCTAssertTrue(names.contains("travel & bookings"))
+        XCTAssertTrue(names.contains("other"))
+    }
+
+    func testNewTypeHelpersAndGenerators() {
+        // Tracking strip keeps functional params while removing utm_/fbclid
+        let dirty = "https://example.com/article?id=42&utm_source=x&fbclid=abc123"
+        XCTAssertEqual(ClipboardIntelligence.stripURLTracking(dirty), "https://example.com/article?id=42")
+        XCTAssertTrue(ClipboardIntelligence.markdownLink(dirty)?.contains("](https://example.com/article") == true)
+
+        // JSON -> TypeScript / Swift codegen
+        let json = #"{"name":"NotchVault","version":2,"active":true}"#
+        let ts = ClipboardIntelligence.jsonToTypeScript(json)
+        XCTAssertTrue(ts?.contains("export interface RootModel") == true)
+        XCTAssertTrue(ts?.contains("active: boolean;") == true)
+        let swift = ClipboardIntelligence.jsonToSwiftStruct(json)
+        XCTAssertTrue(swift?.contains("struct RootModel: Codable") == true)
+        XCTAssertTrue(swift?.contains("let version: Int") == true)
+
+        // Color contrast & WCAG
+        if let blue = ClipboardIntelligence.parseColor("#007AFF") {
+            XCTAssertGreaterThan(blue.contrastAgainstWhite, 3.0)
+            XCTAssertTrue(blue.swiftUIString.contains("Color(red:"))
+            XCTAssertEqual(blue.cssString, "--color-accent: #007AFF;")
+        } else {
+            XCTFail("Failed to parse #007AFF")
+        }
+
+        // Case conversion & word count
+        XCTAssertEqual(ClipboardIntelligence.transformCase("hello world test", to: .camelCase), "helloWorldTest")
+        XCTAssertEqual(ClipboardIntelligence.transformCase("hello world test", to: .snakeCase), "hello_world_test")
+        XCTAssertEqual(ClipboardIntelligence.wordCount("hello   world\nagain"), 3)
+        XCTAssertTrue(ClipboardIntelligence.isPDFPath("/tmp/Design_Specs.PDF"))
+    }
+
+    func testStaticRelativeTimeLabel() {
+        let now = Date(timeIntervalSince1970: 1_750_000_000)
+        XCTAssertEqual(ClipboardItem(content: "a", timestamp: now.addingTimeInterval(-20)).relativeTimeLabel(relativeTo: now), "Just now")
+        XCTAssertEqual(ClipboardItem(content: "a", timestamp: now.addingTimeInterval(-65)).relativeTimeLabel(relativeTo: now), "1 min ago")
+        XCTAssertEqual(ClipboardItem(content: "a", timestamp: now.addingTimeInterval(-600)).relativeTimeLabel(relativeTo: now), "10 mins ago")
+        XCTAssertEqual(ClipboardItem(content: "a", timestamp: now.addingTimeInterval(-3600)).relativeTimeLabel(relativeTo: now), "1 hr ago")
+        XCTAssertEqual(ClipboardItem(content: "a", timestamp: now.addingTimeInterval(-7200)).relativeTimeLabel(relativeTo: now), "2 hrs ago")
+        XCTAssertEqual(ClipboardItem(content: "a", timestamp: now.addingTimeInterval(-86_400)).relativeTimeLabel(relativeTo: now), "Yesterday")
+        XCTAssertEqual(ClipboardItem(content: "a", timestamp: now.addingTimeInterval(-3 * 86_400)).relativeTimeLabel(relativeTo: now), "3 days ago")
+    }
+
+    func testStorageUsageCalculation() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notchvault-storage-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = ClipboardStorage(directory: tempDir)
+        storage.saveHistory([ClipboardItem(content: "hello world")])
+        storage.saveCollections(ClipboardCollection.defaults)
+        storage.saveSettings(AppSettings())
+
+        let smallImage = storage.saveImageData(Data(repeating: 0xAA, count: 1024), id: UUID())
+        let largeImage = storage.saveImageData(Data(repeating: 0xBB, count: 4096), id: UUID())
+        XCTAssertNotNil(smallImage)
+        XCTAssertNotNil(largeImage)
+
+        // Hidden files should be ignored
+        let hiddenURL = storage.imagesDirectory.appendingPathComponent(".DS_Store")
+        try Data(repeating: 0xFF, count: 512).write(to: hiddenURL)
+
+        let usage = storage.calculateStorageUsage()
+        XCTAssertEqual(usage.imageCount, 2)
+        XCTAssertEqual(usage.imagesBytes, 5120)
+        XCTAssertEqual(usage.images.first?.sizeBytes, 4096)
+        XCTAssertEqual(usage.images.last?.sizeBytes, 1024)
+        XCTAssertGreaterThan(usage.historyBytes, 0)
+        XCTAssertGreaterThan(usage.collectionsBytes, 0)
+        XCTAssertGreaterThan(usage.settingsBytes, 0)
+        XCTAssertEqual(usage.otherBytes, 0)
+        XCTAssertEqual(
+            usage.totalBytes,
+            usage.historyBytes + usage.collectionsBytes + usage.settingsBytes + usage.imagesBytes + usage.otherBytes
+        )
+
+        if let largeImage {
+            storage.deleteImage(fileName: largeImage)
+        }
+        let afterDelete = storage.calculateStorageUsage()
+        XCTAssertEqual(afterDelete.imageCount, 1)
+        XCTAssertEqual(afterDelete.imagesBytes, 1024)
+    }
+
+    func testNotchAppearanceModeDefaultsGracefully() throws {
+        let legacyJSON = Data(#"{"historyLimit":250,"appearanceMode":"Dark"}"#.utf8)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        XCTAssertEqual(decoded.historyLimit, 250)
+        XCTAssertEqual(decoded.appearanceMode, .dark)
+        XCTAssertEqual(decoded.notchAppearanceMode, .matchApp)
+        XCTAssertEqual(decoded.notchCopyAnimationStyle, .auroraIngest)
+        XCTAssertEqual(decoded.notchOpenAnimationStyle, .fluidSpring)
+        XCTAssertEqual(decoded.enableCopySounds, false)
+        XCTAssertEqual(decoded.soundVolume, 0.45, accuracy: 0.001)
+        XCTAssertEqual(decoded.notchQuickActions, [.copy, .pin])
+
+        let customJSON = Data(#"{"notchQuickActions":["Copy","Fix Title","Delete"],"notchCopyAnimationStyle":"Shockwave Ripple","notchOpenAnimationStyle":"Origami Unfold","enableCopySounds":true,"soundVolume":0.7}"#.utf8)
+        let custom = try JSONDecoder().decode(AppSettings.self, from: customJSON)
+        XCTAssertEqual(custom.notchQuickActions, [.copy, .smartTitle, .delete])
+        XCTAssertEqual(custom.notchCopyAnimationStyle, .shockwaveRipple)
+        XCTAssertEqual(custom.notchOpenAnimationStyle, .origamiUnfold)
+        XCTAssertEqual(custom.enableCopySounds, true)
+        XCTAssertEqual(custom.soundVolume, 0.7, accuracy: 0.001)
+    }
+
+    func testLegacyHistoryAutoMigratesToV2Envelope() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notchvault-legacy-migration-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let items = [
+            ClipboardItem(
+                content: "SELECT * FROM users;",
+                kind: .sql,
+                language: "sql",
+                timestamp: Date(timeIntervalSince1970: 1_750_000_000),
+                sourceApp: "TablePlus",
+                isPinned: true,
+                tags: ["SQL"]
+            ),
+            ClipboardItem(
+                content: "https://notchvault.app/docs",
+                kind: .url,
+                timestamp: Date(timeIntervalSince1970: 1_750_000_120)
+            )
+        ]
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let legacyData = try encoder.encode(items)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let historyURL = tempDir.appendingPathComponent("history.json")
+        try legacyData.write(to: historyURL, options: .atomic)
+
+        let storage = ClipboardStorage(directory: tempDir)
+        let firstLoad = storage.loadHistoryResult()
+        XCTAssertEqual(firstLoad.items, items)
+        XCTAssertTrue(firstLoad.migrated)
+        XCTAssertNil(firstLoad.error)
+        XCTAssertNil(storage.lastError)
+
+        let rewrittenData = try Data(contentsOf: historyURL)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let envelope = try decoder.decode(HistoryEnvelope.self, from: rewrittenData)
+        XCTAssertEqual(envelope.schemaVersion, ClipboardStorage.currentSchemaVersion)
+        XCTAssertEqual(envelope.items, items)
+
+        let secondLoad = storage.loadHistoryResult()
+        XCTAssertEqual(secondLoad.items, items)
+        XCTAssertFalse(secondLoad.migrated)
+        XCTAssertNil(secondLoad.error)
+        XCTAssertNil(storage.lastError)
+    }
+
+    func testHistoryEnvelopeRoundTripAndVersionHandling() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notchvault-envelope-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = ClipboardStorage(directory: tempDir)
+
+        // Missing file returns empty with no error
+        let emptyLoad = storage.loadHistoryResult()
+        XCTAssertTrue(emptyLoad.items.isEmpty)
+        XCTAssertFalse(emptyLoad.migrated)
+        XCTAssertNil(emptyLoad.error)
+        XCTAssertNil(storage.lastError)
+
+        let items = [
+            ClipboardItem(
+                content: #"{"hello":"world"}"#,
+                kind: .json,
+                language: "json",
+                timestamp: Date(timeIntervalSince1970: 1_750_000_500),
+                sourceApp: "Terminal",
+                copyCount: 3,
+                tags: ["JSON"]
+            )
+        ]
+
+        // v2 round-trip
+        storage.saveHistory(items)
+        let loaded = storage.loadHistoryResult()
+        XCTAssertEqual(loaded.items, items)
+        XCTAssertFalse(loaded.migrated)
+        XCTAssertNil(loaded.error)
+
+        let historyURL = tempDir.appendingPathComponent("history.json")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let savedEnvelope = try decoder.decode(HistoryEnvelope.self, from: Data(contentsOf: historyURL))
+        XCTAssertEqual(savedEnvelope.schemaVersion, ClipboardStorage.currentSchemaVersion)
+        XCTAssertEqual(savedEnvelope.items, items)
+
+        // Lower envelope schemaVersion (v1) migrates up to currentSchemaVersion
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let v1Data = try encoder.encode(HistoryEnvelope(schemaVersion: 1, items: items))
+        try v1Data.write(to: historyURL, options: .atomic)
+
+        let v1Load = storage.loadHistoryResult()
+        XCTAssertEqual(v1Load.items, items)
+        XCTAssertTrue(v1Load.migrated)
+        XCTAssertNil(v1Load.error)
+        let upgradedEnvelope = try decoder.decode(HistoryEnvelope.self, from: Data(contentsOf: historyURL))
+        XCTAssertEqual(upgradedEnvelope.schemaVersion, ClipboardStorage.currentSchemaVersion)
+
+        // Future schemaVersion (v99) loads without downgrading
+        let v99Data = try encoder.encode(HistoryEnvelope(schemaVersion: 99, items: items))
+        try v99Data.write(to: historyURL, options: .atomic)
+
+        let v99Load = storage.loadHistoryResult()
+        XCTAssertEqual(v99Load.items, items)
+        XCTAssertFalse(v99Load.migrated)
+        XCTAssertNil(v99Load.error)
+        let preservedEnvelope = try decoder.decode(HistoryEnvelope.self, from: Data(contentsOf: historyURL))
+        XCTAssertEqual(preservedEnvelope.schemaVersion, 99)
+    }
+
+    func testCorruptHistoryAndSettingsRecoveryCreatesBackups() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notchvault-corrupt-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let corruptHistory = Data("{corrupt-json!!!".utf8)
+        let historyURL = tempDir.appendingPathComponent("history.json")
+        try corruptHistory.write(to: historyURL, options: .atomic)
+
+        let storage = ClipboardStorage(directory: tempDir)
+        let first = storage.loadHistoryResult()
+        XCTAssertTrue(first.items.isEmpty)
+        XCTAssertFalse(first.migrated)
+        XCTAssertNotNil(first.error)
+        XCTAssertTrue(first.error?.contains("backed up to") == true)
+        XCTAssertEqual(storage.lastError, first.error)
+
+        // Second load must create a distinct duplicate backup without overwriting the first
+        let secondItems = storage.loadHistory()
+        XCTAssertTrue(secondItems.isEmpty)
+        XCTAssertNotNil(storage.lastError)
+
+        let files = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
+        let historyBackups = files.filter {
+            $0.lastPathComponent.hasPrefix("history.corrupt-") && $0.pathExtension == "json"
+        }
+        XCTAssertEqual(historyBackups.count, 2)
+        for backup in historyBackups {
+            XCTAssertEqual(try Data(contentsOf: backup), corruptHistory)
+        }
+
+        // Corrupt settings.json falls back cleanly to defaults and preserves a backup
+        let corruptSettings = Data("[not-an-object".utf8)
+        let settingsURL = tempDir.appendingPathComponent("settings.json")
+        try corruptSettings.write(to: settingsURL, options: .atomic)
+        let defaults = storage.loadSettings()
+        XCTAssertEqual(defaults.historyLimit, 500)
+        XCTAssertEqual(defaults.quickPopupShortcut, .defaultQuickPopup)
+        XCTAssertEqual(defaults.workspaceShortcut, .defaultWorkspace)
+
+        let updatedFiles = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
+        let settingsBackups = updatedFiles.filter {
+            $0.lastPathComponent.hasPrefix("settings.corrupt-") && $0.pathExtension == "json"
+        }
+        XCTAssertEqual(settingsBackups.count, 1)
+        XCTAssertEqual(try Data(contentsOf: settingsBackups[0]), corruptSettings)
+    }
+
+    func testShortcutBindingConflictsWarningsAndLegacySettingsDecoding() throws {
+        let cmd = ShortcutBinding.cmdMask
+        let shift = ShortcutBinding.shiftMask
+        let option = ShortcutBinding.optionMask
+
+        let a = ShortcutBinding(keyCode: 9, carbonModifiers: cmd | shift, displayString: "⌘⇧V")
+        let b = ShortcutBinding(keyCode: 9, carbonModifiers: cmd | shift, displayString: "⌘⇧V")
+        let sameComboDifferentLabel = ShortcutBinding(keyCode: 9, carbonModifiers: cmd | shift, displayString: "Shift+Cmd+V")
+        let differentKey = ShortcutBinding(keyCode: 8, carbonModifiers: cmd | shift, displayString: "⌘⇧C")
+        let differentMods = ShortcutBinding(keyCode: 9, carbonModifiers: cmd | option, displayString: "⌘⌥V")
+
+        XCTAssertEqual(a, b)
+        XCTAssertNotEqual(a, differentKey)
+        XCTAssertNotEqual(a, differentMods)
+        XCTAssertTrue(a.conflicts(with: sameComboDifferentLabel))
+        XCTAssertFalse(a.conflicts(with: differentKey))
+        XCTAssertFalse(a.conflicts(with: differentMods))
+
+        // Common system shortcuts must produce conflict warnings
+        let conflictingKeyCodes: [UInt32] = [8, 9, 7, 6, 0, 12, 13, 48, 49]
+        for keyCode in conflictingKeyCodes {
+            let binding = ShortcutBinding(keyCode: keyCode, carbonModifiers: cmd, displayString: "⌘\(keyCode)")
+            XCTAssertNotNil(binding.systemConflictWarning, "Expected warning for ⌘ + keyCode \(keyCode)")
+        }
+        for keyCode in [UInt32(20), 21, 23] {
+            let binding = ShortcutBinding(keyCode: keyCode, carbonModifiers: cmd | shift, displayString: "⌘⇧\(keyCode)")
+            XCTAssertNotNil(binding.systemConflictWarning, "Expected warning for ⌘⇧ + keyCode \(keyCode)")
+        }
+
+        // Safe combos return nil
+        XCTAssertNil(ShortcutBinding.defaultQuickPopup.systemConflictWarning)
+        XCTAssertNil(ShortcutBinding.defaultWorkspace.systemConflictWarning)
+        XCTAssertNil(differentMods.systemConflictWarning)
+
+        // Legacy AppSettings JSON without shortcut binding keys defaults cleanly
+        let legacyJSON = Data(#"{"historyLimit":300,"enableAppleIntelligence":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        XCTAssertEqual(decoded.historyLimit, 300)
+        XCTAssertEqual(decoded.quickPopupShortcut, .defaultQuickPopup)
+        XCTAssertEqual(decoded.workspaceShortcut, .defaultWorkspace)
+        XCTAssertEqual(decoded.quickPopupShortcutDisplay, ShortcutBinding.defaultQuickPopup.displayString)
+        XCTAssertEqual(decoded.workspaceShortcutDisplay, ShortcutBinding.defaultWorkspace.displayString)
+
+        // Custom binding without display string derives displayString from binding
+        let customJSON = Data(#"{"quickPopupShortcut":{"keyCode":9,"carbonModifiers":2304,"displayString":"⌘⌥V"}}"#.utf8)
+        let customDecoded = try JSONDecoder().decode(AppSettings.self, from: customJSON)
+        XCTAssertEqual(customDecoded.quickPopupShortcut, differentMods)
+        XCTAssertEqual(customDecoded.quickPopupShortcutDisplay, "⌘⌥V")
+        XCTAssertEqual(customDecoded.workspaceShortcut, .defaultWorkspace)
+    }
+
+    func testJWTDecodingEdgeCases() {
+        func base64URL(_ json: String) -> String {
+            Data(json.utf8)
+                .base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        }
+
+        let header = base64URL(#"{"alg":"HS256","typ":"JWT"}"#)
+        let pastPayload = base64URL(#"{"sub":"past_user","iat":999999000,"exp":1000000000}"#)
+        let futurePayload = base64URL(#"{"sub":"future_user","iat":1700000000,"exp":4102444800}"#)
+        let noExpPayload = base64URL(#"{"sub":"no_exp_user"}"#)
+
+        let pastDecoded = ClipboardIntelligence.decodeJWT("\(header).\(pastPayload).signature_part")
+        XCTAssertNotNil(pastDecoded)
+        XCTAssertEqual(pastDecoded?.subject, "past_user")
+        XCTAssertEqual(pastDecoded?.isExpired, true)
+        XCTAssertEqual(pastDecoded?.expirationDate, Date(timeIntervalSince1970: 1_000_000_000))
+        XCTAssertEqual(pastDecoded?.issuedAtDate, Date(timeIntervalSince1970: 999_999_000))
+
+        let futureDecoded = ClipboardIntelligence.decodeJWT("\(header).\(futurePayload).signature_part")
+        XCTAssertNotNil(futureDecoded)
+        XCTAssertEqual(futureDecoded?.subject, "future_user")
+        XCTAssertEqual(futureDecoded?.isExpired, false)
+        XCTAssertEqual(futureDecoded?.expirationDate, Date(timeIntervalSince1970: 4_102_444_800))
+
+        let noExpDecoded = ClipboardIntelligence.decodeJWT("\(header).\(noExpPayload).signature_part")
+        XCTAssertNotNil(noExpDecoded)
+        XCTAssertEqual(noExpDecoded?.subject, "no_exp_user")
+        XCTAssertNil(noExpDecoded?.expirationDate)
+        XCTAssertEqual(noExpDecoded?.isExpired, false)
+
+        // Malformed tokens return nil
+        XCTAssertNil(ClipboardIntelligence.decodeJWT("not-a-jwt"))
+        XCTAssertNil(ClipboardIntelligence.decodeJWT("only.two"))
+        XCTAssertNil(ClipboardIntelligence.decodeJWT("a.b.c.d"))
+        XCTAssertNil(ClipboardIntelligence.decodeJWT("!!!.@@@.###"))
+    }
+
+    func testBase64UUIDTimestampAndURLHelpersEdgeCases() {
+        // Base64 round-trip & validation
+        for sample in ["", "Hello NotchVault!", "Unicode 🚀✨\nLine 2\tTab"] {
+            let encoded = ClipboardIntelligence.encodeBase64(sample)
+            XCTAssertEqual(ClipboardIntelligence.decodeBase64(encoded), sample)
+        }
+        let validLongBase64 = ClipboardIntelligence.encodeBase64("Hello NotchVault Clipboard!")
+        XCTAssertTrue(ClipboardIntelligence.isBase64(validLongBase64))
+        XCTAssertFalse(ClipboardIntelligence.isBase64("YWJj")) // too short (< 16)
+        XCTAssertFalse(ClipboardIntelligence.isBase64("YWJj ZGVm Z2hp amts")) // contains spaces
+        XCTAssertFalse(ClipboardIntelligence.isBase64("YWJjZGVmZ2hpamts\n")) // contains newline
+        XCTAssertFalse(ClipboardIntelligence.isBase64("not_valid_length_")) // not multiple of 4
+        XCTAssertFalse(ClipboardIntelligence.isBase64("$$$$%%%%^^^^&&&&")) // invalid chars
+        let nonPrintableBase64 = Data(0..<12).base64EncodedString()
+        XCTAssertFalse(ClipboardIntelligence.isBase64(nonPrintableBase64))
+        let invalidUTF8Base64 = Data([0xFF, 0xFE, 0xFD, 0xFC]).base64EncodedString()
+        XCTAssertNil(ClipboardIntelligence.decodeBase64(invalidUTF8Base64))
+
+        // UUID helpers
+        let generated = ClipboardIntelligence.generateUUID()
+        XCTAssertTrue(ClipboardIntelligence.isUUID(generated))
+        XCTAssertEqual(generated, generated.lowercased())
+        XCTAssertTrue(ClipboardIntelligence.isUUID(generated.uppercased()))
+        XCTAssertFalse(ClipboardIntelligence.isUUID(""))
+        XCTAssertFalse(ClipboardIntelligence.isUUID("not-a-uuid"))
+        XCTAssertFalse(ClipboardIntelligence.isUUID("12345678-1234-1234-1234-12345678901"))
+        XCTAssertFalse(ClipboardIntelligence.isUUID("12345678-1234-1234-1234-12345678901Z"))
+
+        // Timestamp helpers (10-digit seconds vs 13-digit milliseconds)
+        let sec = ClipboardIntelligence.timestampDate("1735100000")
+        XCTAssertEqual(sec?.isMilliseconds, false)
+        XCTAssertEqual(sec?.date, Date(timeIntervalSince1970: 1_735_100_000))
+
+        let paddedSec = ClipboardIntelligence.timestampDate("  1735100000  ")
+        XCTAssertEqual(paddedSec?.isMilliseconds, false)
+        XCTAssertEqual(paddedSec?.date, Date(timeIntervalSince1970: 1_735_100_000))
+
+        let ms = ClipboardIntelligence.timestampDate("1735100000123")
+        XCTAssertEqual(ms?.isMilliseconds, true)
+        XCTAssertNotNil(ms)
+        if let ms {
+            XCTAssertEqual(ms.date.timeIntervalSince1970, 1_735_100_000.123, accuracy: 0.001)
+        }
+
+        XCTAssertNil(ClipboardIntelligence.timestampDate("not-a-timestamp"))
+        XCTAssertNil(ClipboardIntelligence.timestampDate(""))
+        XCTAssertNil(ClipboardIntelligence.timestampDate("12:30:00"))
+
+        // URL helpers
+        XCTAssertEqual(ClipboardIntelligence.urlDomain("  https://docs.example.com:8443/path  "), "docs.example.com")
+        XCTAssertNil(ClipboardIntelligence.urlDomain("not a url"))
+        XCTAssertEqual(
+            ClipboardIntelligence.stripURLQuery("https://example.com/guide?a=1&b=2#section"),
+            "https://example.com/guide"
+        )
+        XCTAssertEqual(
+            ClipboardIntelligence.stripURLQuery("https://example.com/clean"),
+            "https://example.com/clean"
+        )
+        XCTAssertNil(ClipboardIntelligence.stripURLQuery("not a url"))
+        XCTAssertEqual(
+            ClipboardIntelligence.stripURLTracking("https://example.com/p?id=7&UTM_SOURCE=mail&mc_cid=1&si=abc&ref=x&q=swift#top"),
+            "https://example.com/p?id=7&q=swift#top"
+        )
+        XCTAssertEqual(
+            ClipboardIntelligence.stripURLTracking("https://example.com/p?utm_source=x&fbclid=y&gclid=z"),
+            "https://example.com/p"
+        )
+        XCTAssertEqual(
+            ClipboardIntelligence.markdownLink("https://www.example.com/my-article_title"),
+            "[My Article Title — example.com](https://www.example.com/my-article_title)"
+        )
+        XCTAssertEqual(
+            ClipboardIntelligence.markdownLink("https://example.com/docs", title: "  Docs  "),
+            "[Docs](https://example.com/docs)"
+        )
+        XCTAssertEqual(
+            ClipboardIntelligence.markdownLink("https://example.com/docs", title: "   "),
+            "[Docs — example.com](https://example.com/docs)"
+        )
+        XCTAssertNil(ClipboardIntelligence.markdownLink("not a url"))
+    }
+}
