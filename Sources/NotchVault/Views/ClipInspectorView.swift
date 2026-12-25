@@ -205,6 +205,11 @@ public struct ClipInspectorView: View {
                 }
 
                 HStack(spacing: 5) {
+                    if let sourceSymbol = ClipboardSourceResolver.symbolName(for: item) {
+                        Image(systemName: sourceSymbol)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(NotchVaultTheme.cyan)
+                    }
                     if let app = item.sourceApp {
                         Text(app)
                     }
@@ -2214,6 +2219,8 @@ public struct ClipInspectorView: View {
         if lower.contains("encrypt") { return "lock.fill" }
         if lower.contains("pdf") || lower.contains("doc") { return "doc.text" }
         if lower.contains("image") || lower.contains("screen") { return "photo" }
+        if lower.contains("mobile") { return "iphone" }
+        if lower.contains("handoff") { return "laptopcomputer.and.iphone" }
         return "tag.fill"
     }
 

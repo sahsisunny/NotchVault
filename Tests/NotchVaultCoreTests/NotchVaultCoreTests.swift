@@ -639,4 +639,91 @@ final class NotchVaultCoreTests: XCTestCase {
         )
         XCTAssertNil(ClipboardIntelligence.markdownLink("not a url"))
     }
+
+    func testClipboardSourceResolverRemoteAndLocal() {
+        // 1. Remote Universal Clipboard with no app ID MUST NOT fall back to active Mac window
+        let anonRemote = ClipboardSourceResolver.resolve(
+            pasteboardTypes: ["public.utf8-plain-text", "com.apple.is-remote-clipboard"],
+            explicitSourceBundleID: nil,
+            frontmostAppName: "Xcode",
+            frontmostBundleID: "com.apple.dt.Xcode"
+        )
+        XCTAssertTrue(anonRemote.isRemote)
+        XCTAssertFalse(anonRemote.isMobile)
+        XCTAssertEqual(anonRemote.sourceApp, "Universal Clipboard")
+        XCTAssertEqual(anonRemote.sourceBundleID, ClipboardSourceResolver.remoteClipboardType)
+        XCTAssertEqual(anonRemote.extraTags, ["Handoff"])
+
+        // 2. Remote copy with iOS app UTI exposes app name & Mobile tag
+        let safariIOS = ClipboardSourceResolver.resolve(
+            pasteboardTypes: ["public.url", "com.apple.is-remote-clipboard", "com.apple.mobilesafari.metadata"],
+            explicitSourceBundleID: nil,
+            frontmostAppName: "Terminal",
+            frontmostBundleID: "com.apple.Terminal"
+        )
+        XCTAssertTrue(safariIOS.isRemote)
+        XCTAssertTrue(safariIOS.isMobile)
+        XCTAssertEqual(safariIOS.sourceApp, "Safari · iPhone/iPad")
+        XCTAssertEqual(safariIOS.sourceBundleID, "com.apple.mobilesafari")
+        XCTAssertEqual(safariIOS.extraTags, ["Handoff", "Mobile"])
+
+        // 3. Remote copy with explicit org.nspasteboard.source from another Mac
+        let remoteMac = ClipboardSourceResolver.resolve(
+            pasteboardTypes: ["public.utf8-plain-text", "com.apple.is-remote-clipboard"],
+            explicitSourceBundleID: "com.microsoft.VSCode",
+            frontmostAppName: "Safari",
+            frontmostBundleID: "com.apple.Safari",
+            appNameLookup: { id in id == "com.microsoft.VSCode" ? "VS Code" : nil }
+        )
+        XCTAssertTrue(remoteMac.isRemote)
+        XCTAssertFalse(remoteMac.isMobile)
+        XCTAssertEqual(remoteMac.sourceApp, "VS Code · Handoff")
+        XCTAssertEqual(remoteMac.sourceBundleID, "com.microsoft.VSCode")
+        XCTAssertEqual(remoteMac.extraTags, ["Handoff"])
+
+        // 4. Local copy with explicit org.nspasteboard.source overrides frontmost window
+        let localExplicit = ClipboardSourceResolver.resolve(
+            pasteboardTypes: ["public.utf8-plain-text", "org.nspasteboard.source"],
+            explicitSourceBundleID: "com.apple.Terminal",
+            frontmostAppName: "Chrome",
+            frontmostBundleID: "com.google.Chrome",
+            appNameLookup: { id in id == "com.apple.Terminal" ? "Terminal" : nil }
+        )
+        XCTAssertFalse(localExplicit.isRemote)
+        XCTAssertFalse(localExplicit.isMobile)
+        XCTAssertEqual(localExplicit.sourceApp, "Terminal")
+        XCTAssertEqual(localExplicit.sourceBundleID, "com.apple.Terminal")
+        XCTAssertTrue(localExplicit.extraTags.isEmpty)
+
+        // 5. Local copy without explicit marker falls back to Mac frontmost window
+        let localFallback = ClipboardSourceResolver.resolve(
+            pasteboardTypes: ["public.utf8-plain-text"],
+            explicitSourceBundleID: nil,
+            frontmostAppName: "VS Code",
+            frontmostBundleID: "com.microsoft.VSCode"
+        )
+        XCTAssertFalse(localFallback.isRemote)
+        XCTAssertEqual(localFallback.sourceApp, "VS Code")
+        XCTAssertEqual(localFallback.sourceBundleID, "com.microsoft.VSCode")
+
+        // 6. Generic iOS marker without known app name labels as iPhone / iPad
+        let genericMobile = ClipboardSourceResolver.resolve(
+            pasteboardTypes: ["public.utf8-plain-text", "com.apple.is-remote-clipboard", "com.apple.uikit.text"],
+            explicitSourceBundleID: nil,
+            frontmostAppName: "Slack",
+            frontmostBundleID: "com.tinyspeck.macapp"
+        )
+        XCTAssertTrue(genericMobile.isRemote)
+        XCTAssertTrue(genericMobile.isMobile)
+        XCTAssertEqual(genericMobile.sourceApp, "iPhone / iPad")
+        XCTAssertEqual(genericMobile.extraTags, ["Handoff", "Mobile"])
+
+        // 7. Item icon helper distinguishes mobile vs generic handoff vs local
+        let mobileItem = ClipboardItem(content: "hi", sourceApp: "Messages · iPhone/iPad", sourceBundleID: "com.apple.MobileSMS", tags: ["Handoff", "Mobile"])
+        let handoffItem = ClipboardItem(content: "hi", sourceApp: "Universal Clipboard", sourceBundleID: "com.apple.is-remote-clipboard", tags: ["Handoff"])
+        let localItem = ClipboardItem(content: "hi", sourceApp: "Xcode", sourceBundleID: "com.apple.dt.Xcode")
+        XCTAssertEqual(ClipboardSourceResolver.symbolName(for: mobileItem), "iphone")
+        XCTAssertEqual(ClipboardSourceResolver.symbolName(for: handoffItem), "laptopcomputer.and.iphone")
+        XCTAssertNil(ClipboardSourceResolver.symbolName(for: localItem))
+    }
 }

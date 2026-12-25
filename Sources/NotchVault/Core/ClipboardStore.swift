@@ -345,10 +345,24 @@ public final class ClipboardStore: ObservableObject {
         }
 
         let frontApp = NSWorkspace.shared.frontmostApplication
-        let bundleID = frontApp?.bundleIdentifier
-        let appName = frontApp?.localizedName
+        let pasteboardTypes = pasteboard.types?.map(\.rawValue) ?? []
+        let explicitSource = pasteboard.string(forType: NSPasteboard.PasteboardType(ClipboardSourceResolver.sourceBundleIDType))
+        let resolved = ClipboardSourceResolver.resolve(
+            pasteboardTypes: pasteboardTypes,
+            explicitSourceBundleID: explicitSource,
+            frontmostAppName: frontApp?.localizedName,
+            frontmostBundleID: frontApp?.bundleIdentifier,
+            appNameLookup: { [weak self] id in self?.resolveLocalAppName(for: id) }
+        )
+        let bundleID = resolved.sourceBundleID
+        let appName = resolved.sourceApp
+        let extraTags = resolved.extraTags.isEmpty ? nil : resolved.extraTags
 
-        if PrivacyManager.isAppExcluded(bundleID: bundleID, settings: settings) {
+        // Do not suppress an anonymous Universal Clipboard copy just because an excluded app
+        // happens to be frontmost on the Mac; still honor exclusions for known bundle IDs.
+        let shouldCheckExclusion = !resolved.isRemote
+            || (bundleID != nil && bundleID != ClipboardSourceResolver.remoteClipboardType)
+        if shouldCheckExclusion, PrivacyManager.isAppExcluded(bundleID: bundleID, settings: settings) {
             return
         }
 
@@ -370,7 +384,8 @@ public final class ClipboardStore: ObservableObject {
                 timestamp: Date(),
                 sourceApp: appName,
                 sourceBundleID: bundleID,
-                filePaths: paths
+                filePaths: paths,
+                tags: extraTags
             )
             insertItem(item)
             return
@@ -379,7 +394,7 @@ public final class ClipboardStore: ObservableObject {
         // 2. Check images (screenshots, browser copy image, Figma exports)
         if let image = NSImage(pasteboard: pasteboard),
            pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-            captureImage(image, sourceApp: appName, bundleID: bundleID)
+            captureImage(image, sourceApp: appName, bundleID: bundleID, extraTags: extraTags)
             return
         }
 
@@ -408,7 +423,8 @@ public final class ClipboardStore: ObservableObject {
                         reason: sensitivity.reason ?? "Secret",
                         label: sensitivity.label,
                         sourceApp: appName,
-                        bundleID: bundleID
+                        bundleID: bundleID,
+                        extraTags: resolved.extraTags
                     )
                     return
                 } else if settings.excludeSensitiveContent {
@@ -427,7 +443,8 @@ public final class ClipboardStore: ObservableObject {
                 sourceApp: appName,
                 sourceBundleID: bundleID,
                 isSensitive: sensitivity.isSensitive,
-                sensitiveReason: sensitivity.reason
+                sensitiveReason: sensitivity.reason,
+                tags: extraTags
             )
             insertItem(newItem)
             return
@@ -435,11 +452,28 @@ public final class ClipboardStore: ObservableObject {
 
         // 4. Fallback image check if text wasn't matched
         if let image = NSImage(pasteboard: pasteboard) {
-            captureImage(image, sourceApp: appName, bundleID: bundleID)
+            captureImage(image, sourceApp: appName, bundleID: bundleID, extraTags: extraTags)
         }
     }
 
-    private func captureImage(_ image: NSImage, sourceApp: String?, bundleID: String?) {
+    private func resolveLocalAppName(for bundleID: String) -> String? {
+        if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
+           let name = app.localizedName, !name.isEmpty {
+            return name
+        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return nil
+        }
+        if let bundle = Bundle(url: url),
+           let display = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String),
+           !display.isEmpty {
+            return display
+        }
+        return url.deletingPathExtension().lastPathComponent
+    }
+
+    private func captureImage(_ image: NSImage, sourceApp: String?, bundleID: String?, extraTags: [String]? = nil) {
         guard let tiff = image.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: tiff),
               let pngData = bitmap.representation(using: .png, properties: [:]) else {
@@ -460,7 +494,8 @@ public final class ClipboardStore: ObservableObject {
             sourceBundleID: bundleID,
             imageFileName: fileName,
             imageWidth: bitmap.pixelsWide,
-            imageHeight: bitmap.pixelsHigh
+            imageHeight: bitmap.pixelsHigh,
+            tags: extraTags
         )
         insertItem(item)
         refreshStorageUsage()
@@ -472,7 +507,8 @@ public final class ClipboardStore: ObservableObject {
         reason: String = "Secret",
         label: String? = nil,
         sourceApp: String? = "NotchVault Vault",
-        bundleID: String? = nil
+        bundleID: String? = nil,
+        extraTags: [String] = []
     ) {
         let trimmed = plaintext.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let sealed = SecretVault.shared.seal(plaintext) else { return }
@@ -486,6 +522,7 @@ public final class ClipboardStore: ObservableObject {
             if r.contains("password") { return "Password" }
             return "Token"
         }()
+        let vaultTags = SmartTagger.mergeTags(existing: [labelTag, "Encrypted"], incoming: extraTags, limit: 4)
         let item = ClipboardItem(
             content: sealed,
             kind: labelTag == "Token" ? .jwt : .plainText,
@@ -496,7 +533,7 @@ public final class ClipboardStore: ObservableObject {
             isSensitive: true,
             sensitiveReason: reason,
             snippetTitle: title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? title : labelTag,
-            tags: [labelTag, "Encrypted"],
+            tags: vaultTags,
             isEncrypted: true,
             maskedPreview: mask
         )
@@ -635,10 +672,21 @@ public final class ClipboardStore: ObservableObject {
 
     public func insertItem(_ item: ClipboardItem) {
         var enriched = item
-        // 1. Instant deterministic tags (language, Token, Password, API Key, file type) in 0ms
+        // 1. Instant deterministic tags (language, Token, Password, API Key, file type) in 0ms.
+        // Keep origin metadata tags (Handoff, Mobile) after content tags so the notch pill stays focused on content type.
         let instantTags = SmartTagger.suggestTags(for: enriched)
-        if !instantTags.isEmpty {
-            enriched.tags = SmartTagger.mergeTags(existing: enriched.allTags, incoming: instantTags)
+        let remoteMetaTags = enriched.allTags.filter {
+            $0.caseInsensitiveCompare(ClipboardSourceResolver.handoffTag) == .orderedSame
+                || $0.caseInsensitiveCompare(ClipboardSourceResolver.mobileTag) == .orderedSame
+        }
+        let nonRemoteExisting = enriched.allTags.filter { tag in
+            !remoteMetaTags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        }
+        let contentLimit = max(1, 4 - remoteMetaTags.count)
+        let contentTags = SmartTagger.mergeTags(existing: instantTags, incoming: nonRemoteExisting, limit: contentLimit)
+        let combinedTags = SmartTagger.mergeTags(existing: contentTags, incoming: remoteMetaTags, limit: 4)
+        if !combinedTags.isEmpty {
+            enriched.tags = combinedTags
         }
         // 2. Instant smart collection assignment
         if settings.autoOrganizeCollections && enriched.collectionID == nil {

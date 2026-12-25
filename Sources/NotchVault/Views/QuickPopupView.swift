@@ -295,10 +295,18 @@ public struct QuickPopupView: View {
                         .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(item.kind.badgeColor)
                     if let app = item.sourceApp {
-                        Text("· \(app)")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        HStack(spacing: 3) {
+                            Text("·")
+                            if let sourceSymbol = ClipboardSourceResolver.symbolName(for: item) {
+                                Image(systemName: sourceSymbol)
+                                    .font(.system(size: 8.5, weight: .medium))
+                                    .foregroundStyle(NotchVaultTheme.cyan)
+                            }
+                            Text(app)
+                        }
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     Text(item.relativeTimeLabel())
@@ -354,10 +362,17 @@ public struct QuickPopupView: View {
                 .background(item.kind.badgeColor.opacity(0.16), in: Capsule())
 
                 if let app = item.sourceApp {
-                    Text(app)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        if let sourceSymbol = ClipboardSourceResolver.symbolName(for: item) {
+                            Image(systemName: sourceSymbol)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(NotchVaultTheme.cyan)
+                        }
+                        Text(app)
+                    }
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 }
 
                 ForEach(item.allTags.prefix(2), id: \.self) { tag in

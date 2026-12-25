@@ -277,6 +277,11 @@ public struct DashboardView: View {
                                             .foregroundStyle(.primary)
                                             .lineLimit(1)
                                         HStack(spacing: 4) {
+                                            if let sourceSymbol = ClipboardSourceResolver.symbolName(for: item) {
+                                                Image(systemName: sourceSymbol)
+                                                    .font(.system(size: 9.5, weight: .medium))
+                                                    .foregroundStyle(NotchVaultTheme.cyan)
+                                            }
                                             if let app = item.sourceApp {
                                                 Text(app)
                                                 Text("·")

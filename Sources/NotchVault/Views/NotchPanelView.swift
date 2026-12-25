@@ -981,6 +981,11 @@ public struct NotchPanelView: View {
                             .foregroundStyle(NotchVaultTheme.mint)
                             .lineLimit(1)
                     } else if let app = item.sourceApp, !app.isEmpty {
+                        if let sourceSymbol = ClipboardSourceResolver.symbolName(for: item) {
+                            Image(systemName: sourceSymbol)
+                                .font(.system(size: compactW ? 9 : 9.5, weight: .medium))
+                                .foregroundStyle(NotchVaultTheme.cyan)
+                        }
                         Text(app)
                             .font(.system(size: compactW ? 10 : 10.5))
                             .foregroundStyle(secondaryText)
