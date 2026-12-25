@@ -14,33 +14,64 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-and-release:
-    name: Build, Package & Release (Ad-Hoc Signed)
+    name: Build, Package DMG & Publish Release
     runs-on: macos-15
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Select Xcode / Swift 6 toolchain
+      - name: Show Xcode & Swift 6 toolchain
         run: |
-          echo "Swift version:"
           swift --version
           xcodebuild -version
 
-      - name: Determine version & tag
+      - name: Determine & validate version tag
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
         shell: bash
         run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            TAG="${{ github.event.inputs.tag_name }}"
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="${INPUT_TAG}"
           else
-            TAG="${GITHUB_REF_NAME}"
+            TAG="${REF_NAME}"
+          fi
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+            echo "error: invalid tag '${TAG}'. Expected format like v1.0.0" >&2
+            exit 1
           fi
           VERSION="${TAG#v}"
+          BASE_VERSION="${VERSION%%-*}"
+          IS_PRERELEASE="false"
+          if [[ "${TAG}" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "base_version=${BASE_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Sync version into Info.plist
+        env:
+          BASE_VERSION: ${{ steps.meta.outputs.base_version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${BASE_VERSION}" Packaging/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${RUN_NUMBER}" Packaging/Info.plist
 
       - name: Run tests, build release binary, and ad-hoc sign .app
         env:
@@ -49,16 +80,19 @@ jobs:
           chmod +x scripts/package-app.sh
           ./scripts/package-app.sh
 
-      - name: Create ZIP and DMG archives + SHA-256 checksums
+      - name: Create verified DMG, ZIP & SHA-256 checksums
         id: artifacts
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${{ steps.meta.outputs.version }}"
           OUT_DIR="dist/release"
           DMG_STAGE="dist/dmg-stage"
-          ZIP_PATH="${OUT_DIR}/NotchVault-${VERSION}-macOS.zip"
-          DMG_PATH="${OUT_DIR}/NotchVault-${VERSION}-macOS.dmg"
+          ZIP_NAME="NotchVault-${VERSION}-macOS.zip"
+          DMG_NAME="NotchVault-${VERSION}-macOS.dmg"
+          ZIP_PATH="${OUT_DIR}/${ZIP_NAME}"
+          DMG_PATH="${OUT_DIR}/${DMG_NAME}"
           SUMS_PATH="${OUT_DIR}/SHA256SUMS.txt"
 
           rm -rf "${OUT_DIR}" "${DMG_STAGE}"
@@ -67,24 +101,93 @@ jobs:
           # Preserve macOS metadata and bundle symlinks in ZIP
           ditto -c -k --sequesterRsrc --keepParent dist/NotchVault.app "${ZIP_PATH}"
 
-          # Create drag-to-Applications DMG
+          # Create drag-to-Applications DMG installer
           cp -R dist/NotchVault.app "${DMG_STAGE}/NotchVault.app"
           ln -s /Applications "${DMG_STAGE}/Applications"
           hdiutil create \
             -volname "NotchVault" \
             -srcfolder "${DMG_STAGE}" \
+            -fs HFS+ \
             -ov \
             -format UDZO \
             "${DMG_PATH}"
           rm -rf "${DMG_STAGE}"
 
+          # Verify DMG integrity before publishing
+          hdiutil verify "${DMG_PATH}"
+
           (
             cd "${OUT_DIR}"
-            shasum -a 256 "NotchVault-${VERSION}-macOS.zip" "NotchVault-${VERSION}-macOS.dmg" > "SHA256SUMS.txt"
+            shasum -a 256 "${DMG_NAME}" "${ZIP_NAME}" > "SHA256SUMS.txt"
           )
+
+          echo "dmg_name=${DMG_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "zip_name=${ZIP_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "dmg_sha=$(shasum -a 256 "${DMG_PATH}" | awk '{print $1}')" >> "${GITHUB_OUTPUT}"
+          echo "zip_sha=$(shasum -a 256 "${ZIP_PATH}" | awk '{print $1}')" >> "${GITHUB_OUTPUT}"
 
           ls -lh "${OUT_DIR}"
           cat "${SUMS_PATH}"
+
+      - name: Build release notes from CHANGELOG.md
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BASE_VERSION: ${{ steps.meta.outputs.base_version }}
+          DMG_NAME: ${{ steps.artifacts.outputs.dmg_name }}
+          ZIP_NAME: ${{ steps.artifacts.outputs.zip_name }}
+          DMG_SHA: ${{ steps.artifacts.outputs.dmg_sha }}
+          ZIP_SHA: ${{ steps.artifacts.outputs.zip_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOTES_PATH="dist/release/RELEASE_NOTES.md"
+          python3 - <<'PY' > "${NOTES_PATH}"
+          import os, re
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          base_ver = os.environ["BASE_VERSION"]
+          dmg_name = os.environ["DMG_NAME"]
+          zip_name = os.environ["ZIP_NAME"]
+          dmg_sha = os.environ["DMG_SHA"]
+          zip_sha = os.environ["ZIP_SHA"]
+
+          changelog_section = ""
+          changelog_path = Path("CHANGELOG.md")
+          if changelog_path.exists():
+              text = changelog_path.read_text(encoding="utf-8")
+              pattern = rf"(?ms)^##\s*\[{re.escape(base_ver)}\][^\n]*\n(.*?)(?=^##\s|\Z)"
+              m = re.search(pattern, text)
+              if m:
+                  changelog_section = m.group(1).strip()
+
+          parts = [
+              f"## NotchVault {tag}",
+              "",
+              "Local-first macOS 14+ clipboard manager and AES-256-GCM encrypted secrets vault built around the MacBook notch.",
+              "",
+          ]
+          if changelog_section:
+              parts += [changelog_section, ""]
+
+          parts += [
+              "### Downloads & Checksums (Apple Silicon · macOS 14+)",
+              f"- **`{dmg_name}`** — Drag-and-drop installer · SHA-256: `{dmg_sha}`",
+              f"- **`{zip_name}`** — Direct zipped `.app` bundle · SHA-256: `{zip_sha}`",
+              "- **`SHA256SUMS.txt`** — Checksum manifest",
+              "",
+              "### Installation (Ad-Hoc Signed — No Apple Developer Account)",
+              "This build is **ad-hoc signed** and not notarized with Apple. After dragging `NotchVault.app` into `/Applications`:",
+              "- **UI:** Right-click `NotchVault.app` → **Open** (or allow it under **System Settings → Privacy & Security → Open Anyway**).",
+              "- **Terminal:**",
+              "  ```bash",
+              "  xattr -dr com.apple.quarantine /Applications/NotchVault.app",
+              "  ```",
+          ]
+          print("\n".join(parts))
+          PY
+          cat "${NOTES_PATH}"
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
@@ -97,27 +200,11 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: NotchVault ${{ steps.meta.outputs.tag }}
+          body_path: dist/release/RELEASE_NOTES.md
           generate_release_notes: true
           draft: false
-          prerelease: ${{ contains(steps.meta.outputs.tag, '-') }}
-          body: |
-            ## NotchVault ${{ steps.meta.outputs.tag }}
-
-            Local-first macOS clipboard manager and AES-256-GCM encrypted secrets vault for the MacBook notch.
-
-            ### Installation (Ad-Hoc Signed — No Apple Developer Account)
-            This build is **ad-hoc signed** and not notarized with Apple. After dragging `NotchVault.app` into `/Applications`:
-            - **Option 1 (UI):** Right-click `NotchVault.app` → **Open** (or allow it under **System Settings → Privacy & Security → Open Anyway**).
-            - **Option 2 (Terminal):**
-              ```bash
-              xattr -dr com.apple.quarantine /Applications/NotchVault.app
-              ```
-
-            ### Assets
-            - `NotchVault-${{ steps.meta.outputs.version }}-macOS.dmg` — Drag-and-drop installer image
-            - `NotchVault-${{ steps.meta.outputs.version }}-macOS.zip` — Direct zipped app bundle
-            - `SHA256SUMS.txt` — Integrity checksums
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           files: |
-            dist/release/NotchVault-${{ steps.meta.outputs.version }}-macOS.dmg
-            dist/release/NotchVault-${{ steps.meta.outputs.version }}-macOS.zip
+            dist/release/${{ steps.artifacts.outputs.dmg_name }}
+            dist/release/${{ steps.artifacts.outputs.zip_name }}
             dist/release/SHA256SUMS.txt
