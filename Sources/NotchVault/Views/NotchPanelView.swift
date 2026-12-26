@@ -103,12 +103,20 @@ private enum NotchShelfTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+@MainActor
+public final class NotchHoverState: ObservableObject {
+    @Published public var isPointerInside: Bool = false
+
+    public init() {}
+}
+
 public struct NotchPanelView: View {
     @ObservedObject var store: ClipboardStore
+    @ObservedObject var hoverState: NotchHoverState
     let geometry: NotchGeometry
     var onOpenWorkspace: () -> Void
     var onOpenQuickPopup: () -> Void
-    var onActiveRectChanged: ((CGRect) -> Void)?
+    var onActiveRectChanged: ((CGRect, Bool) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var systemColorScheme
@@ -181,16 +189,22 @@ public struct NotchPanelView: View {
 
     public init(
         store: ClipboardStore,
+        hoverState: NotchHoverState = NotchHoverState(),
         geometry: NotchGeometry = .detect(),
         onOpenWorkspace: @escaping () -> Void,
         onOpenQuickPopup: @escaping () -> Void,
-        onActiveRectChanged: ((CGRect) -> Void)? = nil
+        onActiveRectChanged: ((CGRect, Bool) -> Void)? = nil
     ) {
         self.store = store
+        self.hoverState = hoverState
         self.geometry = geometry
         self.onOpenWorkspace = onOpenWorkspace
         self.onOpenQuickPopup = onOpenQuickPopup
         self.onActiveRectChanged = onActiveRectChanged
+    }
+
+    public static func collapsedBaseWidth(for geometry: NotchGeometry) -> CGFloat {
+        geometry.notchWidth + 100
     }
 
     private var isExpanded: Bool { store.isNotchExpanded }
@@ -271,7 +285,7 @@ public struct NotchPanelView: View {
     }
 
     private var collapsedWidth: CGFloat {
-        let base = geometry.notchWidth + 100
+        let base = Self.collapsedBaseWidth(for: geometry)
         let hoverExtra: CGFloat = (isHovered && !isExpanded) ? 16 : 0
         return base + hoverExtra
     }
@@ -393,9 +407,6 @@ public struct NotchPanelView: View {
                 if isShowingPolishChin, let banner = store.polishBanner {
                     polishChinBanner(banner)
                         .frame(width: polishChinWidth, height: polishChinHeight, alignment: .bottom)
-                        .onHover { hovering in
-                            store.setPolishBannerHovered(hovering)
-                        }
                         .transition(isCaptureInstant ? .identity : .opacity.combined(with: .offset(y: -8)))
                 }
 
@@ -538,9 +549,6 @@ public struct NotchPanelView: View {
                 perspective: 0.28
             )
             .contentShape(currentShape)
-            .onHover { hovering in
-                handleHoverChange(hovering)
-            }
             .animation(hoverSpring, value: isHovered)
             .animation(captureSpring, value: store.liveNotchEvent)
             .animation(captureSpring, value: store.polishBanner)
@@ -550,6 +558,9 @@ public struct NotchPanelView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: hoverState.isPointerInside) { _, inside in
+            handleHoverChange(inside)
+        }
         .onChange(of: store.isNotchExpanded) { _, expanded in
             if !expanded {
                 hoverCloseTask?.cancel()
@@ -703,14 +714,17 @@ public struct NotchPanelView: View {
 
     private func handleHoverChange(_ hovering: Bool) {
         isHovered = hovering
+        if isShowingPolishChin {
+            store.setPolishBannerHovered(hovering)
+        }
         if hovering {
             hoverCloseTask?.cancel()
             hoverCloseTask = nil
-            if store.settings.expandNotchOnHover && !store.isNotchExpanded && !isShowingPolishChin {
+            if store.settings.expandNotchOnHover && !store.isNotchExpanded && !store.isPreviewingNotchSize && !isShowingPolishChin {
                 hoverOpenTask?.cancel()
                 hoverOpenTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 90_000_000)
-                    guard !Task.isCancelled, isHovered, !store.isNotchExpanded else { return }
+                    guard !Task.isCancelled, isHovered, !store.isNotchExpanded, !store.isPreviewingNotchSize else { return }
                     withAnimation(openSpring) {
                         store.isNotchExpanded = true
                     }
@@ -733,7 +747,10 @@ public struct NotchPanelView: View {
     }
 
     private func reportActiveRect() {
-        onActiveRectChanged?(CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        onActiveRectChanged?(
+            CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight),
+            shellWidthExpanded || shellHeightExpanded
+        )
     }
 
     // MARK: - Unobstructed Dynamic-Island Capture Banner (Rendered Strictly Below Physical Camera Notch)

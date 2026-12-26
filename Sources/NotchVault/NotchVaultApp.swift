@@ -77,11 +77,31 @@ private enum EventMonitorHelper {
             return handled ? nil : event
         }
     }
+
+    static func addGlobalMouseMoveMonitor(_ handler: @escaping @Sendable (NSPoint) -> Void) -> Any? {
+        NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged]) { _ in
+            let point = NSEvent.mouseLocation
+            DispatchQueue.main.async {
+                handler(point)
+            }
+        }
+    }
+
+    static func addLocalMouseMoveMonitor(_ handler: @escaping @Sendable (NSPoint) -> Void) -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged]) { event in
+            let point = NSEvent.mouseLocation
+            DispatchQueue.main.async {
+                handler(point)
+            }
+            return event
+        }
+    }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let store = ClipboardStore()
+    private let notchHoverState = NotchHoverState()
     private let shortcuts = GlobalShortcutManager()
     private var cancellables = Set<AnyCancellable>()
     private var workspaceWindow: NSWindow?
@@ -99,12 +119,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private var globalClickMonitor: Any?
     private var localClickMonitor: Any?
+    private var globalMouseMoveMonitor: Any?
+    private var localMouseMoveMonitor: Any?
     private var localKeyMonitor: Any?
     private var defaultNotificationObservers: [NSObjectProtocol] = []
     private var workspaceNotificationObservers: [NSObjectProtocol] = []
     private var titlebarAligner: TitlebarSeparatorAligner?
     private var wakeRefreshTask: Task<Void, Never>?
     private var workspaceActivationTask: Task<Void, Never>?
+    private var notchPanelShrinkTask: Task<Void, Never>?
+    private var isNotchShellExpanded = false
+    private var isNotchPanelUsingFullCanvas = false
     private var lastNotchGeometry: NotchGeometry?
     private var lastQuickPopupOpenDate: Date = .distantPast
 
@@ -158,6 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         wakeRefreshTask = nil
         workspaceActivationTask?.cancel()
         workspaceActivationTask = nil
+        notchPanelShrinkTask?.cancel()
+        notchPanelShrinkTask = nil
         titlebarAligner?.invalidate()
         titlebarAligner = nil
         store.stopMonitoring()
@@ -165,6 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         shortcuts.unregisterAll()
         if let m = globalClickMonitor { NSEvent.removeMonitor(m) }
         if let m = localClickMonitor { NSEvent.removeMonitor(m) }
+        if let m = globalMouseMoveMonitor { NSEvent.removeMonitor(m) }
+        if let m = localMouseMoveMonitor { NSEvent.removeMonitor(m) }
         if let m = localKeyMonitor { NSEvent.removeMonitor(m) }
         for token in defaultNotificationObservers {
             NotificationCenter.default.removeObserver(token)
@@ -227,6 +256,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         localClickMonitor = EventMonitorHelper.addLocalClickMonitor { point, windowNumber in
             handleOutsideClick(point, windowNumber)
+        }
+        globalMouseMoveMonitor = EventMonitorHelper.addGlobalMouseMoveMonitor { [weak self] point in
+            MainActor.assumeIsolated {
+                self?.evaluateNotchHover(at: point)
+            }
+        }
+        localMouseMoveMonitor = EventMonitorHelper.addLocalMouseMoveMonitor { [weak self] point in
+            MainActor.assumeIsolated {
+                self?.evaluateNotchHover(at: point)
+            }
         }
     }
 
@@ -597,24 +636,117 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSScreen.main ?? NSScreen.screens.first
     }
 
+    private func makeNotchRootView(geometry: NotchGeometry) -> NotchPanelView {
+        NotchPanelView(
+            store: store,
+            hoverState: notchHoverState,
+            geometry: geometry,
+            onOpenWorkspace: { [weak self] in self?.openWorkspace() },
+            onOpenQuickPopup: { [weak self] in self?.toggleQuickPopup() },
+            onActiveRectChanged: { [weak self] rect, shellExpanded in
+                self?.handleNotchActiveRectChanged(rect.size, shellExpanded: shellExpanded)
+            }
+        )
+    }
+
+    private var needsFullNotchCanvas: Bool {
+        store.isNotchExpanded
+            || store.isPreviewingNotchSize
+            || store.liveNotchEvent != nil
+            || store.polishBanner != nil
+            || notchHoverState.isPointerInside
+            || isNotchShellExpanded
+    }
+
+    private func collapsedNotchSize(for geometry: NotchGeometry) -> CGSize {
+        CGSize(width: NotchPanelView.collapsedBaseWidth(for: geometry), height: geometry.notchHeight)
+    }
+
+    private func handleNotchActiveRectChanged(_ size: CGSize, shellExpanded: Bool) {
+        isNotchShellExpanded = shellExpanded
+        notchHostingView?.activeRectInViewTopCenter = size
+        if needsFullNotchCanvas {
+            notchPanelShrinkTask?.cancel()
+            notchPanelShrinkTask = nil
+            setNotchPanelCanvasMode(full: true)
+            // If the shelf just closed while the cursor is parked outside the collapsed pill,
+            // drop the stale hover state asynchronously so the panel shrinks even without mouse movement.
+            if !store.isNotchExpanded && !shellExpanded && notchHoverState.isPointerInside,
+               let rect = activeNotchScreenRect(),
+               !rect.contains(NSEvent.mouseLocation) {
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          !self.store.isNotchExpanded,
+                          !self.isNotchShellExpanded,
+                          let currentRect = self.activeNotchScreenRect(),
+                          !currentRect.contains(NSEvent.mouseLocation) else { return }
+                    self.notchHoverState.isPointerInside = false
+                    self.scheduleNotchPanelShrinkIfIdle()
+                }
+            }
+        } else {
+            scheduleNotchPanelShrinkIfIdle()
+        }
+    }
+
+    private func activeNotchScreenRect() -> NSRect? {
+        guard store.settings.showNotchPill,
+              let panel = notchPanel,
+              panel.isVisible,
+              let hosting = notchHostingView else {
+            return nil
+        }
+        let rectInWindow = hosting.convert(hosting.activeNotchRect, to: nil)
+        return panel.convertToScreen(rectInWindow)
+    }
+
+    private func setNotchPanelCanvasMode(full: Bool) {
+        isNotchPanelUsingFullCanvas = full
+        repositionNotchPanel()
+    }
+
+    private func scheduleNotchPanelShrinkIfIdle() {
+        guard !needsFullNotchCanvas, isNotchPanelUsingFullCanvas else { return }
+        notchPanelShrinkTask?.cancel()
+        notchPanelShrinkTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            guard !Task.isCancelled, let self, !self.needsFullNotchCanvas else { return }
+            self.setNotchPanelCanvasMode(full: false)
+        }
+    }
+
+    private func evaluateNotchHover(at screenPoint: NSPoint) {
+        guard let activeScreenRect = activeNotchScreenRect() else {
+            if notchHoverState.isPointerInside {
+                notchHoverState.isPointerInside = false
+                scheduleNotchPanelShrinkIfIdle()
+            }
+            return
+        }
+
+        let inside = activeScreenRect.contains(screenPoint)
+        guard inside != notchHoverState.isPointerInside else { return }
+
+        if inside {
+            notchPanelShrinkTask?.cancel()
+            notchPanelShrinkTask = nil
+            setNotchPanelCanvasMode(full: true)
+            notchHoverState.isPointerInside = true
+        } else {
+            notchHoverState.isPointerInside = false
+            scheduleNotchPanelShrinkIfIdle()
+        }
+    }
+
     private func setupNotchPanel() {
         let geometry = NotchGeometry.detect(for: preferredNotchScreen())
         lastNotchGeometry = geometry
-        let hosting = PassThroughNotchHostingView(
-            rootView: NotchPanelView(
-                store: store,
-                geometry: geometry,
-                onOpenWorkspace: { [weak self] in self?.openWorkspace() },
-                onOpenQuickPopup: { [weak self] in self?.toggleQuickPopup() },
-                onActiveRectChanged: { [weak self] rect in
-                    self?.notchHostingView?.activeRectInViewTopCenter = rect.size
-                }
-            )
-        )
-        hosting.activeRectInViewTopCenter = CGSize(width: geometry.notchWidth + 96, height: geometry.notchHeight)
+        let collapsedSize = collapsedNotchSize(for: geometry)
+        let hosting = PassThroughNotchHostingView(rootView: makeNotchRootView(geometry: geometry))
+        hosting.activeRectInViewTopCenter = collapsedSize
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight),
+            contentRect: NSRect(x: 0, y: 0, width: collapsedSize.width, height: collapsedSize.height),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -629,6 +761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         self.notchPanel = panel
         self.notchHostingView = hosting
+        isNotchPanelUsingFullCanvas = false
         repositionNotchPanel()
 
         if store.settings.showNotchPill {
@@ -639,12 +772,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func repositionNotchPanel() {
         guard let panel = notchPanel, let screen = preferredNotchScreen() else { return }
         let frame = screen.frame
-        let x = frame.midX - (panelWidth / 2)
+        let geometry = lastNotchGeometry ?? NotchGeometry.detect(for: screen)
+        let targetSize = isNotchPanelUsingFullCanvas
+            ? CGSize(width: panelWidth, height: panelHeight)
+            : collapsedNotchSize(for: geometry)
+        let x = frame.midX - (targetSize.width / 2)
         // Flush with the exact top edge of the physical MacBook screen (0pt gap)
-        let y = frame.maxY - panelHeight
-        let origin = NSPoint(x: x, y: y)
-        if panel.frame.origin != origin {
-            panel.setFrameOrigin(origin)
+        let y = frame.maxY - targetSize.height
+        let targetFrame = NSRect(x: x, y: y, width: targetSize.width, height: targetSize.height)
+        if panel.frame != targetFrame {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            panel.setFrame(targetFrame, display: true)
+            CATransaction.commit()
         }
     }
 
@@ -653,23 +793,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let updated = NotchGeometry.detect(for: screen)
         if updated != lastNotchGeometry {
             lastNotchGeometry = updated
-            notchHostingView?.rootView = NotchPanelView(
-                store: store,
-                geometry: updated,
-                onOpenWorkspace: { [weak self] in self?.openWorkspace() },
-                onOpenQuickPopup: { [weak self] in self?.toggleQuickPopup() },
-                onActiveRectChanged: { [weak self] rect in
-                    self?.notchHostingView?.activeRectInViewTopCenter = rect.size
-                }
-            )
+            notchHostingView?.rootView = makeNotchRootView(geometry: updated)
             if !store.isNotchExpanded {
-                notchHostingView?.activeRectInViewTopCenter = CGSize(
-                    width: updated.notchWidth + 96,
-                    height: updated.notchHeight
-                )
+                notchHostingView?.activeRectInViewTopCenter = collapsedNotchSize(for: updated)
             }
         }
+        if needsFullNotchCanvas {
+            notchPanelShrinkTask?.cancel()
+            notchPanelShrinkTask = nil
+            isNotchPanelUsingFullCanvas = true
+        } else {
+            isNotchPanelUsingFullCanvas = false
+        }
         repositionNotchPanel()
+        evaluateNotchHover(at: NSEvent.mouseLocation)
         if store.settings.showNotchPill && (ensureFront || !panel.isVisible) {
             panel.orderFrontRegardless()
         }
@@ -759,7 +896,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] previewing in
-                self?.notchHostingView?.isPreviewingSize = previewing
+                guard let self else { return }
+                self.notchHostingView?.isPreviewingSize = previewing
+                if previewing {
+                    self.notchPanelShrinkTask?.cancel()
+                    self.notchPanelShrinkTask = nil
+                    self.setNotchPanelCanvasMode(full: true)
+                } else {
+                    self.scheduleNotchPanelShrinkIfIdle()
+                }
+            }
+            .store(in: &cancellables)
+
+        store.$isNotchExpanded
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] expanded in
+                guard let self else { return }
+                if expanded {
+                    self.notchPanelShrinkTask?.cancel()
+                    self.notchPanelShrinkTask = nil
+                    self.setNotchPanelCanvasMode(full: true)
+                } else {
+                    self.scheduleNotchPanelShrinkIfIdle()
+                }
+            }
+            .store(in: &cancellables)
+
+        store.$liveNotchEvent
+            .receive(on: RunLoop.main)
+            .sink { [weak self] event in
+                guard let self else { return }
+                if event != nil {
+                    self.notchPanelShrinkTask?.cancel()
+                    self.notchPanelShrinkTask = nil
+                    self.setNotchPanelCanvasMode(full: true)
+                } else {
+                    self.scheduleNotchPanelShrinkIfIdle()
+                }
+            }
+            .store(in: &cancellables)
+
+        store.$polishBanner
+            .receive(on: RunLoop.main)
+            .sink { [weak self] banner in
+                guard let self else { return }
+                if banner != nil {
+                    self.notchPanelShrinkTask?.cancel()
+                    self.notchPanelShrinkTask = nil
+                    self.setNotchPanelCanvasMode(full: true)
+                } else {
+                    self.scheduleNotchPanelShrinkIfIdle()
+                }
             }
             .store(in: &cancellables)
 
@@ -818,6 +1006,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 if show {
                     self.refreshNotchPanel(ensureFront: true)
                 } else {
+                    self.notchPanelShrinkTask?.cancel()
+                    self.notchPanelShrinkTask = nil
+                    self.notchHoverState.isPointerInside = false
                     panel.orderOut(nil)
                 }
             }
