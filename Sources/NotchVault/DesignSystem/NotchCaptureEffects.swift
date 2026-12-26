@@ -118,12 +118,14 @@ public struct NotchCaptureEffectModifier: ViewModifier {
     public func body(content: Content) -> some View {
         content
             .overlay {
-                if !reduceMotion, let startTime, activeEventID != nil {
+                if !reduceMotion, style != .none, let startTime, activeEventID != nil {
                     TimelineView(.animation) { timeline in
                         let elapsed = max(0, timeline.date.timeIntervalSince(startTime))
                         if elapsed <= Self.duration {
                             let progress = min(1.0, elapsed / Self.duration)
                             switch style {
+                            case .none:
+                                EmptyView()
                             case .auroraIngest:
                                 auroraIngestOverlay(progress: progress)
                             case .contourPulse:
@@ -139,13 +141,11 @@ public struct NotchCaptureEffectModifier: ViewModifier {
                 }
             }
             .onChange(of: event?.id, initial: true) { _, newID in
-                guard let newID, let event else {
-                    if newID == nil {
-                        activeEventID = nil
-                        startTime = nil
-                        streams = []
-                        sparks = []
-                    }
+                guard !reduceMotion, style != .none, let newID, let event else {
+                    activeEventID = nil
+                    startTime = nil
+                    streams = []
+                    sparks = []
                     return
                 }
                 activeEventID = newID
@@ -533,23 +533,26 @@ public struct NotchCaptureBadgeView: View {
     let symbol: String
     let primary: Color
     let highlight: Color
+    let isAnimated: Bool
 
     @State private var appeared = false
 
-    public init(symbol: String, primary: Color, highlight: Color) {
+    public init(symbol: String, primary: Color, highlight: Color, isAnimated: Bool = true) {
         self.symbol = symbol
         self.primary = primary
         self.highlight = highlight
+        self.isAnimated = isAnimated
     }
 
     public var body: some View {
+        let shown = !isAnimated || appeared
         ZStack {
             Circle()
                 .fill(primary.opacity(0.22))
                 .frame(width: 26, height: 26)
 
             Circle()
-                .trim(from: 0, to: appeared ? 1.0 : 0.0)
+                .trim(from: 0, to: shown ? 1.0 : 0.0)
                 .stroke(
                     LinearGradient(colors: [primary, highlight], startPoint: .topLeading, endPoint: .bottomTrailing),
                     style: StrokeStyle(lineWidth: 1.6, lineCap: .round)
@@ -560,10 +563,14 @@ public struct NotchCaptureBadgeView: View {
             Image(systemName: symbol)
                 .font(.system(size: 11.5, weight: .bold))
                 .foregroundStyle(highlight)
-                .scaleEffect(appeared ? 1.0 : 0.4)
-                .rotation3DEffect(.degrees(appeared ? 0 : 75), axis: (x: 0, y: 1, z: 0))
+                .scaleEffect(shown ? 1.0 : 0.4)
+                .rotation3DEffect(.degrees(shown ? 0 : 75), axis: (x: 0, y: 1, z: 0))
         }
         .onAppear {
+            guard isAnimated else {
+                appeared = true
+                return
+            }
             withAnimation(.interpolatingSpring(mass: 0.7, stiffness: 260, damping: 16).delay(0.06)) {
                 appeared = true
             }
@@ -575,15 +582,18 @@ public struct NotchCaptureBadgeView: View {
 public struct NotchCaptureCheckView: View {
     let primary: Color
     let highlight: Color
+    let isAnimated: Bool
 
     @State private var drawProgress: CGFloat = 0
 
-    public init(primary: Color, highlight: Color) {
+    public init(primary: Color, highlight: Color, isAnimated: Bool = true) {
         self.primary = primary
         self.highlight = highlight
+        self.isAnimated = isAnimated
     }
 
     public var body: some View {
+        let shownProgress: CGFloat = isAnimated ? drawProgress : 1.0
         ZStack {
             Circle()
                 .fill(primary.opacity(0.25))
@@ -595,11 +605,15 @@ public struct NotchCaptureCheckView: View {
                 path.addLine(to: CGPoint(x: 9, y: 13.5))
                 path.addLine(to: CGPoint(x: 14.5, y: 7))
             }
-            .trim(from: 0, to: drawProgress)
+            .trim(from: 0, to: shownProgress)
             .stroke(highlight, style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
             .frame(width: 20, height: 20)
         }
         .onAppear {
+            guard isAnimated else {
+                drawProgress = 1.0
+                return
+            }
             withAnimation(.easeOut(duration: 0.34).delay(0.22)) {
                 drawProgress = 1.0
             }
@@ -611,7 +625,7 @@ public extension View {
     func notchCaptureEffect(
         event: NotchLiveEvent?,
         shape: NotchShape,
-        style: NotchCopyAnimationStyle = .auroraIngest,
+        style: NotchCopyAnimationStyle = .none,
         reduceMotion: Bool = false
     ) -> some View {
         modifier(NotchCaptureEffectModifier(event: event, shape: shape, style: style, reduceMotion: reduceMotion))

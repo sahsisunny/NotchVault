@@ -125,11 +125,21 @@ public struct NotchPanelView: View {
     @State private var shellScaleY: CGFloat = 1.0
     @State private var openSequenceTask: Task<Void, Never>?
 
-    private var openSpring: Animation {
-        if reduceMotion || store.settings.reduceMotionOverride {
-            return .linear(duration: 0.01)
+    private var isOpenInstant: Bool {
+        reduceMotion || store.settings.reduceMotionOverride || store.settings.notchOpenAnimationStyle == .none
+    }
+
+    private var isCaptureInstant: Bool {
+        reduceMotion || store.settings.reduceMotionOverride || store.settings.notchCopyAnimationStyle == .none
+    }
+
+    private var openSpring: Animation? {
+        if isOpenInstant {
+            return nil
         }
         switch store.settings.notchOpenAnimationStyle {
+        case .none:
+            return nil
         case .fluidSpring:
             return .interpolatingSpring(mass: 0.85, stiffness: 280, damping: 24, initialVelocity: 1.5)
         case .elasticBounce:
@@ -143,11 +153,13 @@ public struct NotchPanelView: View {
         }
     }
 
-    private var closeSpring: Animation {
-        if reduceMotion || store.settings.reduceMotionOverride {
-            return .linear(duration: 0.01)
+    private var closeSpring: Animation? {
+        if isOpenInstant {
+            return nil
         }
         switch store.settings.notchOpenAnimationStyle {
+        case .none:
+            return nil
         case .fluidSpring:
             return .interpolatingSpring(mass: 0.8, stiffness: 320, damping: 28, initialVelocity: 0)
         case .elasticBounce:
@@ -161,9 +173,9 @@ public struct NotchPanelView: View {
         }
     }
 
-    private var hoverSpring: Animation {
-        reduceMotion
-            ? .linear(duration: 0.01)
+    private var hoverSpring: Animation? {
+        isOpenInstant
+            ? nil
             : .spring(response: 0.28, dampingFraction: 0.72)
     }
 
@@ -296,9 +308,9 @@ public struct NotchPanelView: View {
         return geometry.notchHeight + ((isHovered && !isExpanded) ? 4 : 0)
     }
 
-    private var captureSpring: Animation {
-        reduceMotion || store.settings.reduceMotionOverride
-            ? .linear(duration: 0.01)
+    private var captureSpring: Animation? {
+        isCaptureInstant
+            ? nil
             : .interpolatingSpring(mass: 0.74, stiffness: 310, damping: 18, initialVelocity: 2.0)
     }
 
@@ -330,9 +342,11 @@ public struct NotchPanelView: View {
                     .blur(radius: isExpanded || isShowingCaptureChin ? 3 : 0)
                     .allowsHitTesting(!isExpanded && !isShowingCaptureChin)
                     .animation(
-                        isExpanded || isShowingCaptureChin
-                            ? .easeOut(duration: 0.14)
-                            : .easeOut(duration: 0.22).delay(0.10),
+                        isOpenInstant
+                            ? nil
+                            : (isExpanded || isShowingCaptureChin
+                                ? .easeOut(duration: 0.14)
+                                : .easeOut(duration: 0.22).delay(0.10)),
                         value: isExpanded || isShowingCaptureChin
                     )
 
@@ -348,12 +362,12 @@ public struct NotchPanelView: View {
                                 store.isNotchExpanded = true
                             }
                         }
-                        .transition(.opacity.combined(with: .offset(y: -8)))
+                        .transition(isCaptureInstant ? .identity : .opacity.combined(with: .offset(y: -8)))
                 }
 
                 // Expanded shelf layer (hidden during transparent blueprint size preview!)
                 let openStyle = store.settings.notchOpenAnimationStyle
-                let isReduced = reduceMotion || store.settings.reduceMotionOverride
+                let isReduced = isOpenInstant
                 let closedOffsetY: CGFloat = {
                     if isReduced { return 0 }
                     switch openStyle {
@@ -382,12 +396,14 @@ public struct NotchPanelView: View {
                     .blur(radius: isExpanded ? 0 : closedBlur)
                     .allowsHitTesting(isExpanded && !store.isPreviewingNotchSize)
                     .animation(
-                        isExpanded
-                            ? (openStyle == .origamiUnfold ? .easeOut(duration: 0.25).delay(0.08)
-                               : openStyle == .curtainReveal ? .easeOut(duration: 0.26).delay(0.24)
-                               : openStyle == .snappyCrisp ? .easeOut(duration: 0.09)
-                               : .easeOut(duration: 0.24).delay(0.06))
-                            : .easeIn(duration: openStyle == .snappyCrisp ? 0.08 : 0.14),
+                        isReduced
+                            ? nil
+                            : (isExpanded
+                                ? (openStyle == .origamiUnfold ? .easeOut(duration: 0.25).delay(0.08)
+                                   : openStyle == .curtainReveal ? .easeOut(duration: 0.26).delay(0.24)
+                                   : openStyle == .snappyCrisp ? .easeOut(duration: 0.09)
+                                   : .easeOut(duration: 0.24).delay(0.06))
+                                : .easeIn(duration: openStyle == .snappyCrisp ? 0.08 : 0.14)),
                         value: isExpanded
                     )
 
@@ -520,17 +536,27 @@ public struct NotchPanelView: View {
         openSequenceTask?.cancel()
         openSequenceTask = nil
 
-        if reduceMotion || store.settings.reduceMotionOverride {
-            shellWidthExpanded = expanding
-            shellHeightExpanded = expanding
-            shellUnfoldAngle = 0
-            shellScaleY = 1.0
+        if isOpenInstant {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                shellWidthExpanded = expanding
+                shellHeightExpanded = expanding
+                shellUnfoldAngle = 0
+                shellScaleY = 1.0
+            }
             return
         }
 
         let style = store.settings.notchOpenAnimationStyle
         if expanding {
             switch style {
+            case .none:
+                shellWidthExpanded = true
+                shellHeightExpanded = true
+                shellUnfoldAngle = 0
+                shellScaleY = 1.0
+
             case .fluidSpring:
                 shellUnfoldAngle = 0
                 shellScaleY = 1.0
@@ -692,7 +718,8 @@ public struct NotchPanelView: View {
                 NotchCaptureBadgeView(
                     symbol: palette.symbol,
                     primary: palette.primary,
-                    highlight: palette.highlight
+                    highlight: palette.highlight,
+                    isAnimated: !isCaptureInstant
                 )
                 .id(event.id)
 
@@ -711,7 +738,8 @@ public struct NotchPanelView: View {
 
                 NotchCaptureCheckView(
                     primary: palette.primary,
-                    highlight: palette.highlight
+                    highlight: palette.highlight,
+                    isAnimated: !isCaptureInstant
                 )
                 .id(event.id)
             }
@@ -1074,6 +1102,7 @@ public struct NotchPanelView: View {
         }
         .vanishOnDelete(
             isDeleting: store.deletingItemIDs.contains(item.id),
+            style: store.settings.deleteAnimationStyle,
             reduceMotion: reduceMotion || store.settings.reduceMotionOverride,
             accentColor: item.isVaultSecret ? NotchVaultTheme.mint : item.kind.badgeColor,
             seed: item.id.hashValue

@@ -6,7 +6,7 @@ import { CREATOR_URL, REPO_URL } from "@/lib/data";
 export const metadata: Metadata = {
   title: "Security Architecture",
   description:
-    "How NotchVault protects API keys, tokens, and passwords with AES-256-GCM encryption, macOS Keychain storage, Touch ID reveal, and zero network access.",
+    "How NotchVault protects API keys, tokens, and passwords with AES-256-GCM encryption, macOS Keychain storage, Touch ID reveal, and SHA-256 verified updates.",
   alternates: { canonical: "/security" },
 };
 
@@ -49,7 +49,7 @@ export default function SecurityPage() {
           Security Architecture
         </h1>
         <p className="mt-3 max-w-2xl text-base text-slate-600">
-          Encrypted locally. Zero network access.
+          Encrypted locally. Zero clipboard uploads.
         </p>
 
         <div className="mt-10 grid gap-4 sm:grid-cols-2">
@@ -72,6 +72,17 @@ export default function SecurityPage() {
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
             Encrypted Vault items are strictly excluded from on-device tagging, categorization,
             smart titles, and inspection helpers.
+          </p>
+
+          <h2 className="mt-6 text-base font-bold text-slate-900">Verified In-App Updates</h2>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            Optional update checks use HTTPS read-only requests restricted to official GitHub
+            Release hosts (toggleable in About). Before installing, NotchVault verifies the
+            archive&apos;s SHA-256 checksum against{" "}
+            <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">
+              SHA256SUMS.txt
+            </code>
+            , checks bundle identifier and version, and validates the code signature.
           </p>
 
           <h2 className="mt-6 text-base font-bold text-slate-900">Supported Versions</h2>

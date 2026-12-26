@@ -85,6 +85,7 @@ public struct ClipInspectorView: View {
             .id(item.id)
             .vanishOnDelete(
                 isDeleting: store.deletingItemIDs.contains(item.id),
+                style: store.settings.deleteAnimationStyle,
                 reduceMotion: reduceMotion || store.settings.reduceMotionOverride,
                 subtle: true,
                 accentColor: item.isVaultSecret ? NotchVaultTheme.mint : item.kind.badgeColor,
@@ -3191,6 +3192,8 @@ private struct ClipDiffSheet: View {
     let previousTitle: String
     let previousText: String
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    private var isLight: Bool { colorScheme == .light }
 
     private struct DiffLine: Identifiable {
         let id: Int
@@ -3222,13 +3225,46 @@ private struct ClipDiffSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Diff vs Previous Clip")
-                .font(.title3.weight(.semibold))
-            Text("- \(previousTitle)   ·   + \(currentTitle)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(NotchVaultTheme.blue.opacity(isLight ? 0.12 : 0.20))
+                        .frame(width: 38, height: 38)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(NotchVaultTheme.blue.opacity(isLight ? 0.22 : 0.34), lineWidth: 0.75)
+                        )
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(NotchVaultTheme.blue)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Diff vs Previous Clip")
+                        .font(.system(size: 16.5, weight: .bold))
+                        .foregroundStyle(.primary)
+                    Text("- \(previousTitle)   ·   + \(currentTitle)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .help("Close (Esc)")
+                .accessibilityLabel("Close")
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
+
+            Divider().opacity(isLight ? 0.6 : 0.35)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
@@ -3242,25 +3278,37 @@ private struct ClipDiffSheet: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .font(.system(size: 11.5, design: .monospaced))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 2.5)
                         .background(line.color)
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 8)
             }
             .frame(height: 320)
-            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+            .background(isLight ? Color(hex: "#F8FAFE") : Color(hex: "#101520"))
+
+            Divider().opacity(isLight ? 0.6 : 0.35)
 
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }
-                    .nativeGlassProminentButton()
-                    .controlSize(.small)
+                Button { dismiss() } label: {
+                    Text("Close")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .frame(height: 32)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(NotchVaultTheme.blue))
+                        .shadow(color: NotchVaultTheme.blue.opacity(0.28), radius: 5, y: 1.5)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
             }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
         }
-        .padding(20)
         .frame(width: 600)
+        .background(NotchVaultTheme.card(isLight: isLight))
     }
 }
 

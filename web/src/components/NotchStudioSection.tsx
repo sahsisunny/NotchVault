@@ -140,7 +140,7 @@ export function NotchStudioSection() {
             Bends to your screen.
           </h2>
           <p className="mt-3 text-base text-slate-400">
-            5 presets. 5 opening physics. 4 live capture FX. Independent theme.
+            5 presets. Optional animations (None by default). Independent theme.
           </p>
         </div>
 

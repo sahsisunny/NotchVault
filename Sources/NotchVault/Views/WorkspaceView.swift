@@ -55,9 +55,7 @@ public struct WorkspaceView: View {
             detailContent
                 .navigationTitle(activeNavigationTitle)
                 .navigationSubtitle(
-                    store.settings.isMonitoringPaused
-                        ? "Monitoring paused"
-                        : "\(store.items.filter { !$0.isVaultSecret }.count) clips · Local"
+                    store.settings.isMonitoringPaused ? "Monitoring paused" : ""
                 )
                 .toolbar {
                     toolbarContent
@@ -307,7 +305,7 @@ public struct WorkspaceView: View {
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0.0"
+            let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0.1"
             VStack(spacing: 4) {
                 Button {
                     route = .settings
@@ -581,6 +579,7 @@ public struct WorkspaceView: View {
                                     }
                                     .vanishOnDelete(
                                         isDeleting: store.deletingItemIDs.contains(item.id),
+                                        style: store.settings.deleteAnimationStyle,
                                         reduceMotion: reduceMotion || store.settings.reduceMotionOverride,
                                         accentColor: item.kind.badgeColor,
                                         seed: item.id.hashValue
@@ -1335,6 +1334,7 @@ public struct WorkspaceView: View {
                                     }
                                     .vanishOnDelete(
                                         isDeleting: store.deletingItemIDs.contains(item.id),
+                                        style: store.settings.deleteAnimationStyle,
                                         reduceMotion: reduceMotion || store.settings.reduceMotionOverride,
                                         accentColor: NotchVaultTheme.mint,
                                         seed: item.id.hashValue
@@ -1701,6 +1701,12 @@ private struct SnippetEditorSheet: View {
     @State var selectedCollectionID: UUID?
     let onSave: (String, String, UUID?) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isLight: Bool { colorScheme == .light }
+    private var fieldFill: Color { isLight ? Color.white : Color(hex: "#101520") }
+    private var fieldBorder: Color { isLight ? Color(hex: "#CBD5E1").opacity(0.9) : Color.white.opacity(0.14) }
+    private var canSave: Bool { !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     init(
         collections: [ClipboardCollection],
@@ -1718,14 +1724,49 @@ private struct SnippetEditorSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title.isEmpty ? "New Note / Snippet" : "Edit Entry")
-                .font(.title3.weight(.semibold))
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(NotchVaultTheme.blue.opacity(isLight ? 0.12 : 0.20))
+                        .frame(width: 38, height: 38)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(NotchVaultTheme.blue.opacity(isLight ? 0.22 : 0.34), lineWidth: 0.75)
+                        )
+                    Image(systemName: "doc.badge.plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(NotchVaultTheme.blue)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title.isEmpty ? "New Note / Snippet" : "Edit Entry")
+                        .font(.system(size: 16.5, weight: .bold))
+                        .foregroundStyle(.primary)
+                    Text("Create a pinned clip or reusable snippet saved locally.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .help("Close (Esc)")
+                .accessibilityLabel("Close")
+            }
 
             TextField("Title", text: $title)
                 .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .glassInputField(cornerRadius: 10)
+                .frame(height: 36)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(fieldFill))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(fieldBorder, lineWidth: 0.85))
 
             Picker("Collection", selection: $selectedCollectionID) {
                 Text("None").tag(UUID?.none)
@@ -1736,29 +1777,51 @@ private struct SnippetEditorSheet: View {
 
             TextEditor(text: $content)
                 .font(.system(size: 12.5, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .padding(8)
                 .frame(height: 170)
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.75))
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(fieldFill))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(fieldBorder, lineWidth: 0.85))
 
-            GlassGroup(spacing: 6) {
-                HStack {
-                    Spacer()
-                    Button("Cancel") { dismiss() }
-                        .nativeGlassButton()
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                    Button("Save") {
-                        onSave(title, content, selectedCollectionID)
-                        dismiss()
-                    }
-                    .nativeGlassProminentButton()
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                    .disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            HStack(spacing: 10) {
+                Spacer()
+                Button { dismiss() } label: {
+                    Text("Cancel")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .padding(.horizontal, 15)
+                        .frame(height: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isLight ? Color(hex: "#E5E7EB").opacity(0.9) : Color.white.opacity(0.10))
+                        )
                 }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    onSave(title, content, selectedCollectionID)
+                    dismiss()
+                } label: {
+                    Text("Save")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .frame(height: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(canSave ? NotchVaultTheme.blue : NotchVaultTheme.blue.opacity(0.42))
+                        )
+                        .shadow(color: canSave ? NotchVaultTheme.blue.opacity(0.28) : .clear, radius: 5, y: 1.5)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSave)
+                .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(22)
-        .frame(width: 480)
+        .padding(24)
+        .frame(width: 500)
+        .background(NotchVaultTheme.card(isLight: isLight))
     }
 }
 
@@ -2116,7 +2179,14 @@ private struct CollectionCatalogSheet: View {
     @ObservedObject var store: ClipboardStore
     @State private var selectedNames: Set<String>
     @State private var query: String = ""
+    @FocusState private var isSearchFocused: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var isLight: Bool { colorScheme == .light }
+    private var fieldFill: Color { isLight ? Color.white : Color(hex: "#101520") }
+    private var fieldBorder: Color { isLight ? Color(hex: "#CBD5E1").opacity(0.9) : Color.white.opacity(0.14) }
+    private var subtleFill: Color { isLight ? Color(hex: "#F1F5F9") : Color.white.opacity(0.06) }
 
     init(store: ClipboardStore) {
         self.store = store
@@ -2142,27 +2212,68 @@ private struct CollectionCatalogSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Manage Collections")
-                    .font(.title3.weight(.semibold))
-                Text("Pick any categories from any profile. \(store.activeProfile.rawValue) picks are marked Recommended.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(NotchVaultTheme.blue.opacity(isLight ? 0.12 : 0.20))
+                        .frame(width: 38, height: 38)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(NotchVaultTheme.blue.opacity(isLight ? 0.22 : 0.34), lineWidth: 0.75)
+                        )
+                    Image(systemName: "square.grid.2x2.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(NotchVaultTheme.blue)
+                }
 
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Manage Collections")
+                        .font(.system(size: 16.5, weight: .bold))
+                        .foregroundStyle(.primary)
+                    Text("Pick any categories from any profile. \(store.activeProfile.rawValue) picks are marked Recommended.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            Circle()
+                                .fill(isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.08))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Close (Esc)")
+                .accessibilityLabel("Close")
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
+
+            // Search & Quick Presets Row
+            HStack(spacing: 8) {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isSearchFocused ? NotchVaultTheme.blue : .secondary)
                     TextField("Search all categories…", text: $query)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
+                        .focused($isSearchFocused)
                     if !query.isEmpty {
                         Button { query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
+                                .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
@@ -2170,49 +2281,64 @@ private struct CollectionCatalogSheet: View {
                         .accessibilityLabel("Clear category search")
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .glassInputField(cornerRadius: 9)
+                .padding(.horizontal, 11)
+                .frame(height: 34)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(fieldFill))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(
+                            isSearchFocused ? NotchVaultTheme.blue : fieldBorder,
+                            lineWidth: isSearchFocused ? 1.5 : 0.85
+                        )
+                )
+                .shadow(color: isSearchFocused ? NotchVaultTheme.blue.opacity(0.18) : .clear, radius: 4)
 
-                Button("Recommended") {
+                catalogPresetButton(
+                    "Recommended",
+                    icon: "sparkles",
+                    isHighlighted: selectedNames == recommendedNames
+                ) {
                     selectedNames = recommendedNames
                 }
-                .nativeGlassButton()
-                .controlSize(.small)
 
-                Button("All") {
+                catalogPresetButton(
+                    "All",
+                    isHighlighted: selectedNames.count == ClipboardCollection.allCatalogCollections.count
+                ) {
                     selectedNames = Set(ClipboardCollection.allCatalogCollections.map { $0.name.lowercased() })
                 }
-                .nativeGlassButton()
-                .controlSize(.small)
 
-                Button("Clear") {
+                catalogPresetButton("Clear", isHighlighted: false) {
                     selectedNames.removeAll()
                 }
-                .nativeGlassButton()
-                .controlSize(.small)
             }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 12)
 
+            Divider().opacity(isLight ? 0.6 : 0.35)
+
+            // Scrollable Category List
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(filteredSections) { section in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 7) {
                                 Text(section.title.uppercased())
                                     .font(.system(size: 10, weight: .bold))
+                                    .tracking(0.55)
                                     .foregroundStyle(.secondary)
                                 if section.profile == store.activeProfile {
                                     Text("Recommended Profile")
-                                        .font(.system(size: 9, weight: .semibold))
+                                        .font(.system(size: 9.5, weight: .semibold))
                                         .foregroundStyle(NotchVaultTheme.blue)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1.5)
-                                        .background(NotchVaultTheme.blue.opacity(0.12), in: Capsule())
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(NotchVaultTheme.blue.opacity(isLight ? 0.11 : 0.18), in: Capsule())
                                 }
                                 Spacer()
                             }
 
-                            VStack(spacing: 4) {
+                            VStack(spacing: 5) {
                                 ForEach(section.collections) { col in
                                     let key = col.name.lowercased()
                                     let isSelected = selectedNames.contains(key)
@@ -2227,60 +2353,63 @@ private struct CollectionCatalogSheet: View {
                                             selectedNames.insert(key)
                                         }
                                     } label: {
-                                        HStack(spacing: 10) {
+                                        HStack(spacing: 11) {
                                             ZStack {
-                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                    .fill(tint.opacity(0.15))
-                                                    .frame(width: 28, height: 28)
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .fill(tint.opacity(isLight ? 0.13 : 0.20))
+                                                    .frame(width: 30, height: 30)
                                                 Image(systemName: col.icon)
-                                                    .font(.system(size: 12.5, weight: .semibold))
+                                                    .font(.system(size: 13, weight: .semibold))
                                                     .foregroundStyle(tint)
                                             }
 
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                HStack(spacing: 5) {
+                                            VStack(alignment: .leading, spacing: 1.5) {
+                                                HStack(spacing: 6) {
                                                     Text(col.name)
-                                                        .font(.system(size: 12.5, weight: .medium))
+                                                        .font(.system(size: 12.5, weight: .semibold))
                                                         .foregroundStyle(.primary)
                                                     if isRec {
                                                         Text("Recommended")
-                                                            .font(.system(size: 8.5, weight: .semibold))
+                                                            .font(.system(size: 9, weight: .semibold))
                                                             .foregroundStyle(NotchVaultTheme.blue)
-                                                            .padding(.horizontal, 5)
-                                                            .padding(.vertical, 0.5)
-                                                            .background(NotchVaultTheme.blue.opacity(0.12), in: Capsule())
+                                                            .padding(.horizontal, 6)
+                                                            .padding(.vertical, 1)
+                                                            .background(NotchVaultTheme.blue.opacity(isLight ? 0.10 : 0.18), in: Capsule())
                                                     }
                                                 }
                                                 Text(SmartCollectionMatcher.ruleSummary(for: col.name))
-                                                    .font(.caption2)
+                                                    .font(.system(size: 11))
                                                     .foregroundStyle(.secondary)
                                                     .lineLimit(1)
                                             }
 
-                                            Spacer()
+                                            Spacer(minLength: 8)
 
                                             if matchCount > 0 {
                                                 Text("\(matchCount)")
-                                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                                    .foregroundStyle(.secondary)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 1.5)
-                                                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                                                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                                    .foregroundStyle(.primary.opacity(0.78))
+                                                    .padding(.horizontal, 7)
+                                                    .padding(.vertical, 2)
+                                                    .background(Capsule().fill(isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.11)))
                                             }
 
                                             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                                .font(.system(size: 16))
-                                                .foregroundStyle(isSelected ? NotchVaultTheme.blue : Color.secondary.opacity(0.45))
+                                                .font(.system(size: 17))
+                                                .foregroundStyle(isSelected ? NotchVaultTheme.blue : Color.secondary.opacity(0.40))
                                         }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 7)
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 8)
                                         .background(
                                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .fill(isSelected ? NotchVaultTheme.blue.opacity(0.08) : Color.primary.opacity(0.035))
+                                                .fill(isSelected ? NotchVaultTheme.blue.opacity(isLight ? 0.08 : 0.14) : subtleFill)
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .strokeBorder(isSelected ? NotchVaultTheme.blue.opacity(0.35) : Color.primary.opacity(0.06), lineWidth: 0.7)
+                                                .strokeBorder(
+                                                    isSelected ? NotchVaultTheme.blue.opacity(isLight ? 0.40 : 0.48) : fieldBorder.opacity(0.55),
+                                                    lineWidth: isSelected ? 1.0 : 0.7
+                                                )
                                         )
                                         .contentShape(Rectangle())
                                     }
@@ -2290,33 +2419,98 @@ private struct CollectionCatalogSheet: View {
                         }
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 14)
             }
-            .frame(maxHeight: 360)
+            .frame(maxHeight: 380)
 
-            HStack {
+            Divider().opacity(isLight ? 0.6 : 0.35)
+
+            // Footer
+            HStack(spacing: 10) {
                 Text("\(selectedNames.count) of \(ClipboardCollection.allCatalogCollections.count) selected · empty ones stay hidden")
-                    .font(.caption2)
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
+
                 Spacer()
-                GlassGroup(spacing: 6) {
-                    HStack(spacing: 6) {
-                        Button("Cancel") { dismiss() }
-                            .nativeGlassButton()
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                        Button("Save Changes") {
-                            store.applySelectedCollections(names: selectedNames)
-                            dismiss()
-                        }
-                        .nativeGlassProminentButton()
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                    }
+
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Cancel")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.88))
+                        .padding(.horizontal, 15)
+                        .frame(height: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isLight ? Color(hex: "#E5E7EB").opacity(0.9) : Color.white.opacity(0.10))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(fieldBorder.opacity(0.6), lineWidth: 0.7)
+                        )
                 }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    store.applySelectedCollections(names: selectedNames)
+                    dismiss()
+                } label: {
+                    Text("Save Changes")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .frame(height: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(NotchVaultTheme.blue)
+                        )
+                        .shadow(color: NotchVaultTheme.blue.opacity(0.28), radius: 5, y: 1.5)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
             }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
         }
-        .padding(22)
-        .frame(width: 560)
+        .frame(width: 600)
+        .background(NotchVaultTheme.card(isLight: isLight))
+    }
+
+    private func catalogPresetButton(
+        _ title: String,
+        icon: String? = nil,
+        isHighlighted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isHighlighted ? NotchVaultTheme.blue : .primary.opacity(0.88))
+            .padding(.horizontal, 11)
+            .frame(height: 34)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isHighlighted ? NotchVaultTheme.blue.opacity(isLight ? 0.11 : 0.18) : subtleFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        isHighlighted ? NotchVaultTheme.blue.opacity(0.45) : fieldBorder.opacity(0.8),
+                        lineWidth: isHighlighted ? 1.0 : 0.75
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }

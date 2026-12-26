@@ -28,6 +28,7 @@ public struct SettingsView: View {
     private enum SettingsTab: String, CaseIterable, Identifiable {
         case general = "General"
         case notch = "Notch"
+        case animations = "Animations"
         case behavior = "Behavior"
         case privacy = "Privacy"
         case storage = "Storage & Data"
@@ -38,6 +39,7 @@ public struct SettingsView: View {
             switch self {
             case .general: return "gearshape"
             case .notch: return "macbook.gen2"
+            case .animations: return "wand.and.stars"
             case .behavior: return "sparkles"
             case .privacy: return "lock.shield"
             case .storage: return "internaldrive"
@@ -50,6 +52,8 @@ public struct SettingsView: View {
     @StateObject private var shortcutRecorder = ShortcutRecorderController()
     @ObservedObject private var launchAtLogin = LaunchAtLoginManager.shared
     @State private var showFactoryResetAlert = false
+    @State private var isPreviewingDelete = false
+    @State private var deletePreviewTask: Task<Void, Never>?
 
     public init(store: ClipboardStore, onRerunOnboarding: @escaping () -> Void) {
         self.store = store
@@ -78,6 +82,9 @@ public struct SettingsView: View {
                             .transition(.opacity)
                     case .notch:
                         notchDimensionsCard
+                            .transition(.opacity)
+                    case .animations:
+                        animationsCard
                             .transition(.opacity)
                     case .behavior:
                         behaviorCard
@@ -115,6 +122,10 @@ public struct SettingsView: View {
             if newTab != .notch && store.isPreviewingNotchSize {
                 store.isPreviewingNotchSize = false
                 store.isNotchExpanded = false
+            }
+            if newTab != .animations {
+                deletePreviewTask?.cancel()
+                isPreviewingDelete = false
             }
             if newTab == .storage {
                 store.refreshStorageUsage()
@@ -254,145 +265,125 @@ public struct SettingsView: View {
                 }
             }
 
-            // Row 2: Equal-Height Appearance & Keyboard Shortcuts Cards
-            HStack(alignment: .top, spacing: 14) {
-                cardContainer {
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack(spacing: 11) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(NotchVaultTheme.indigo.opacity(isLight ? 0.13 : 0.22))
-                                    .frame(width: 34, height: 34)
-                                Image(systemName: "sun.max.fill")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(NotchVaultTheme.indigo)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Appearance")
-                                    .font(.system(size: 14.5, weight: .bold))
-                                Text("Match macOS or choose Light / Dark mode.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+            // Row 2: Full-Width Appearance Card
+            cardContainer {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 11) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(NotchVaultTheme.indigo.opacity(isLight ? 0.13 : 0.22))
+                                .frame(width: 34, height: 34)
+                            Image(systemName: "sun.max.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(NotchVaultTheme.indigo)
                         }
-
-                        HStack(spacing: 14) {
-                            ForEach(AppearanceMode.allCases) { mode in
-                                appearanceThumbnailCard(mode)
-                                    .frame(maxWidth: .infinity)
-                            }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Appearance")
+                                .font(.system(size: 14.5, weight: .bold))
+                            Text("Match macOS or choose Light / Dark mode.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        Spacer(minLength: 0)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                    HStack(spacing: 14) {
+                        ForEach(AppearanceMode.allCases) { mode in
+                            appearanceThumbnailCard(mode)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
-                cardContainer {
-                    let quickBinding = store.settings.quickPopupShortcut
-                    let workspaceBinding = store.settings.workspaceShortcut
-                    let hasCustomShortcuts = quickBinding != .defaultQuickPopup || workspaceBinding != .defaultWorkspace
-                    let hasDuplicateShortcut = quickBinding.conflicts(with: workspaceBinding)
+            // Row 3: Full-Width Keyboard Shortcuts Card
+            cardContainer {
+                let quickBinding = store.settings.quickPopupShortcut
+                let workspaceBinding = store.settings.workspaceShortcut
+                let hasCustomShortcuts = quickBinding != .defaultQuickPopup || workspaceBinding != .defaultWorkspace
+                let hasDuplicateShortcut = quickBinding.conflicts(with: workspaceBinding)
 
-                    VStack(alignment: .leading, spacing: 11) {
-                        HStack(spacing: 11) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(NotchVaultTheme.amber.opacity(isLight ? 0.14 : 0.22))
-                                    .frame(width: 34, height: 34)
-                                Image(systemName: "command")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(NotchVaultTheme.amber)
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Keyboard Shortcuts")
-                                    .font(.system(size: 14.5, weight: .bold))
-                                Text("Click a global shortcut to record a new key combo.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 6)
-                            if hasCustomShortcuts {
-                                subtleButton("Reset", icon: "arrow.counterclockwise") {
-                                    shortcutRecorder.stop()
-                                    store.updateSettings {
-                                        $0.quickPopupShortcut = .defaultQuickPopup
-                                        $0.workspaceShortcut = .defaultWorkspace
-                                    }
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 11) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(NotchVaultTheme.amber.opacity(isLight ? 0.14 : 0.22))
+                                .frame(width: 34, height: 34)
+                            Image(systemName: "command")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(NotchVaultTheme.amber)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Keyboard Shortcuts")
+                                .font(.system(size: 14.5, weight: .bold))
+                            Text("Click a global shortcut row to record a new key combo.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 6)
+                        if hasCustomShortcuts {
+                            subtleButton("Reset", icon: "arrow.counterclockwise") {
+                                shortcutRecorder.stop()
+                                store.updateSettings {
+                                    $0.quickPopupShortcut = .defaultQuickPopup
+                                    $0.workspaceShortcut = .defaultWorkspace
                                 }
-                                .accessibilityLabel("Reset global shortcuts to defaults")
-                                .accessibilityHint("Restores Quick Search to ⌘⇧V and Open Workspace to ⌘⇧Space")
                             }
+                            .accessibilityLabel("Reset global shortcuts to defaults")
+                            .accessibilityHint("Restores Quick Search to ⌘⇧V and Open Workspace to ⌘⇧Space")
                         }
+                    }
 
-                        VStack(spacing: 7) {
-                            shortcutRecorderRow(
-                                title: "Quick Search",
-                                target: .quickPopup,
-                                binding: quickBinding,
-                                isDuplicate: hasDuplicateShortcut
-                            )
-                            shortcutRecorderRow(
-                                title: "Open Workspace",
-                                target: .workspace,
-                                binding: workspaceBinding,
-                                isDuplicate: hasDuplicateShortcut
-                            )
-                        }
+                    VStack(spacing: 8) {
+                        shortcutRecorderRow(
+                            title: "Quick Search",
+                            subtitle: "Toggle the floating quick search popup anywhere",
+                            icon: "magnifyingglass",
+                            iconTint: NotchVaultTheme.blue,
+                            target: .quickPopup,
+                            binding: quickBinding,
+                            isDuplicate: hasDuplicateShortcut
+                        )
+                        shortcutRecorderRow(
+                            title: "Open Workspace",
+                            subtitle: "Bring the full NotchVault workspace window forward",
+                            icon: "macwindow",
+                            iconTint: NotchVaultTheme.indigo,
+                            target: .workspace,
+                            binding: workspaceBinding,
+                            isDuplicate: hasDuplicateShortcut
+                        )
 
                         if hasDuplicateShortcut {
                             shortcutDuplicateBanner("Duplicate shortcut — Quick Search and Open Workspace share the same keys")
                         }
 
-                        HStack(spacing: 9) {
-                            shortcutMiniRow("Search List", keys: "⌘F")
-                            shortcutMiniRow("Delete Clip", keys: "⌘⌫")
-                        }
-                        Spacer(minLength: 0)
+                        Divider()
+                            .opacity(isLight ? 0.55 : 0.35)
+                            .padding(.vertical, 2)
+
+                        shortcutMiniRow(
+                            "Search List",
+                            subtitle: "Focus the search bar in Workspace or Quick Search",
+                            icon: "text.magnifyingglass",
+                            keys: "⌘F"
+                        )
+                        shortcutMiniRow(
+                            "Delete Clip",
+                            subtitle: "Delete the selected clip from history",
+                            icon: "trash",
+                            keys: "⌘⌫"
+                        )
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .animation(.easeOut(duration: 0.15), value: shortcutRecorder.recordingTarget)
-                    .animation(.easeOut(duration: 0.15), value: shortcutRecorder.validationHint)
-                    .animation(.easeOut(duration: 0.15), value: hasDuplicateShortcut)
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(.easeOut(duration: 0.15), value: shortcutRecorder.recordingTarget)
+                .animation(.easeOut(duration: 0.15), value: shortcutRecorder.validationHint)
+                .animation(.easeOut(duration: 0.15), value: hasDuplicateShortcut)
             }
-            .fixedSize(horizontal: false, vertical: true)
 
             // Row 3: Startup & Background Card
             startupAndBackgroundCard
-
-            // Row 4: Reduce Motion Card
-            cardContainer {
-                HStack(spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(NotchVaultTheme.violet.opacity(isLight ? 0.13 : 0.22))
-                            .frame(width: 36, height: 36)
-                        Image(systemName: "figure.walk.motion")
-                            .font(.system(size: 15.5, weight: .semibold))
-                            .foregroundStyle(NotchVaultTheme.violet)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Reduce Motion")
-                            .font(.system(size: 14, weight: .bold))
-                        Text("Swap particle & spring animations for quick, calm fades.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 10)
-                    NotchVaultToggle(
-                        isOn: Binding(
-                            get: { store.settings.reduceMotionOverride },
-                            set: { val in store.updateSettings { $0.reduceMotionOverride = val } }
-                        ),
-                        tint: NotchVaultTheme.violet,
-                        isLight: isLight
-                    )
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
     }
 
@@ -506,6 +497,9 @@ public struct SettingsView: View {
 
     private func shortcutRecorderRow(
         title: String,
+        subtitle: String,
+        icon: String,
+        iconTint: Color,
         target: ShortcutRecorderTarget,
         binding: ShortcutBinding,
         isDuplicate: Bool
@@ -513,11 +507,10 @@ public struct SettingsView: View {
         let isRecording = shortcutRecorder.recordingTarget == target
         let hintText = isRecording ? (shortcutRecorder.validationHint ?? "Press modifier + key, or Esc to cancel") : nil
         let systemWarning = binding.systemConflictWarning
-        let pillBorderColor: Color = {
-            if isRecording { return NotchVaultTheme.blue }
-            if isDuplicate { return NotchVaultTheme.coral.opacity(0.60) }
-            if systemWarning != nil { return NotchVaultTheme.amber.opacity(0.65) }
-            return cardBorder.opacity(0.85)
+        let capBorderOverride: Color? = {
+            if isDuplicate { return NotchVaultTheme.coral.opacity(0.75) }
+            if systemWarning != nil { return NotchVaultTheme.amber.opacity(0.80) }
+            return nil
         }()
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -533,50 +526,80 @@ public struct SettingsView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 8) {
-                    Text(title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(isRecording ? "Press shortcut…" : binding.displayString)
-                        .font(
-                            isRecording
-                                ? .system(size: 10.5, weight: .semibold)
-                                : .system(size: 11, weight: .semibold, design: .monospaced)
-                        )
-                        .foregroundStyle(isRecording ? NotchVaultTheme.blue : .primary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(iconTint.opacity(isLight ? 0.12 : 0.20))
+                            .frame(width: 30, height: 30)
+                        Image(systemName: icon)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(iconTint)
+                    }
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        HStack(spacing: 6) {
+                            Text(title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text("Global")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(iconTint)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(iconTint.opacity(isLight ? 0.11 : 0.18), in: Capsule())
+                        }
+                        Text(subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 10)
+
+                    if isRecording {
+                        HStack(spacing: 5) {
+                            Image(systemName: "record.circle")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("Press shortcut…")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundStyle(NotchVaultTheme.blue)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
                         .background(
-                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                .fill(isRecording ? NotchVaultTheme.blue.opacity(isLight ? 0.10 : 0.18) : cardBackground)
+                            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                .fill(NotchVaultTheme.blue.opacity(isLight ? 0.10 : 0.20))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                .strokeBorder(pillBorderColor, lineWidth: isRecording ? 1.5 : 0.75)
+                            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                .strokeBorder(NotchVaultTheme.blue, lineWidth: 1.5)
                         )
-                        .shadow(
-                            color: isRecording ? NotchVaultTheme.blue.opacity(isLight ? 0.20 : 0.30) : .clear,
-                            radius: 4,
-                            y: 1
-                        )
+                        .shadow(color: NotchVaultTheme.blue.opacity(isLight ? 0.18 : 0.30), radius: 5, y: 1)
+                    } else {
+                        HStack(spacing: 8) {
+                            shortcutKeycapsView(binding.displayString, borderOverride: capBorderOverride)
+                            Image(systemName: "pencil")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary.opacity(0.85))
+                                .frame(width: 18, height: 18)
+                        }
+                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
                 .background(
-                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                        .fill(isRecording ? NotchVaultTheme.blue.opacity(isLight ? 0.05 : 0.10) : recessedFill.opacity(0.65))
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isRecording ? NotchVaultTheme.blue.opacity(isLight ? 0.06 : 0.12) : recessedFill.opacity(0.75))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(
-                            isRecording ? NotchVaultTheme.blue.opacity(0.42) : cardBorder.opacity(0.55),
-                            lineWidth: 0.7
+                            isRecording ? NotchVaultTheme.blue.opacity(0.55) : cardBorder.opacity(0.75),
+                            lineWidth: isRecording ? 1.1 : 0.75
                         )
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
             .help(isRecording ? "Press a shortcut with ⌘, ⌥, or ⌃ (Esc to cancel)" : "Click to record a new shortcut for \(title)")
@@ -592,7 +615,7 @@ public struct SettingsView: View {
                         .font(.system(size: 10, weight: .medium))
                 }
                 .foregroundStyle(isValidationHint ? (isLight ? Color(hex: "#B45309") : NotchVaultTheme.amber) : NotchVaultTheme.blue)
-                .padding(.leading, 6)
+                .padding(.leading, 8)
             } else if let systemWarning {
                 shortcutSystemWarningPill(systemWarning)
             }
@@ -638,24 +661,108 @@ public struct SettingsView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func shortcutMiniRow(_ title: String, keys: String) -> some View {
-        HStack {
-            Text(title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Text(keys)
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(recessedFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(cardBorder.opacity(0.75), lineWidth: 0.6))
+    private func shortcutMiniRow(
+        _ title: String,
+        subtitle: String,
+        icon: String,
+        keys: String
+    ) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isLight ? Color.black.opacity(0.055) : Color.white.opacity(0.09))
+                    .frame(width: 30, height: 30)
+                Image(systemName: icon)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary.opacity(0.75))
+            }
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("In-App")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            isLight ? Color.black.opacity(0.055) : Color.white.opacity(0.09),
+                            in: Capsule()
+                        )
+                }
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 10)
+
+            shortcutKeycapsView(keys)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5.5)
-        .background(recessedFill.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(recessedFill.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder.opacity(0.65), lineWidth: 0.7))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title) in-app shortcut, \(keys)")
+    }
+
+    private func shortcutKeyTokens(_ display: String) -> [String] {
+        let modifierSymbols: Set<Character> = ["⌃", "⌥", "⇧", "⌘"]
+        var tokens: [String] = []
+        var remainder = Substring(display)
+        while let first = remainder.first, modifierSymbols.contains(first) {
+            tokens.append(String(first))
+            remainder = remainder.dropFirst()
+        }
+        let keyPart = remainder.trimmingCharacters(in: .whitespaces)
+        if !keyPart.isEmpty {
+            tokens.append(keyPart)
+        }
+        return tokens.isEmpty ? [display] : tokens
+    }
+
+    private func shortcutKeycapsView(_ display: String, borderOverride: Color? = nil) -> some View {
+        let tokens = shortcutKeyTokens(display)
+        return HStack(spacing: 4.5) {
+            ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
+                Text(token)
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(isLight ? Color(hex: "#0F172A") : Color.white)
+                    .lineLimit(1)
+                    .padding(.horizontal, token.count > 1 ? 9 : 7)
+                    .frame(minWidth: 26, minHeight: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: isLight
+                                        ? [Color.white, Color(hex: "#F1F5F9")]
+                                        : [Color(hex: "#2D374B"), Color(hex: "#1F2737")],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            .strokeBorder(
+                                borderOverride ?? (isLight ? Color(hex: "#94A3B8").opacity(0.65) : Color.white.opacity(0.30)),
+                                lineWidth: 0.9
+                            )
+                    )
+                    .shadow(
+                        color: isLight ? Color.black.opacity(0.08) : Color.black.opacity(0.45),
+                        radius: 1.5,
+                        x: 0,
+                        y: 1.5
+                    )
+            }
+        }
     }
 
     // MARK: - 2. Notch Tab (Dimensions · Theme · Quick Actions as Separate Cards)
@@ -784,93 +891,7 @@ public struct SettingsView: View {
                 }
             }
 
-            // Card 3: Copy Capture Animation Style Picker (with Live Test on Notch!)
-            cardContainer {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .center, spacing: 12) {
-                        cardHeader(
-                            title: "Copy Capture Animation",
-                            subtitle: "Choose how the notch reacts when you copy anything. Click any style to preview it live."
-                        )
-                        Spacer()
-                        Button {
-                            store.previewNotchCaptureAnimation()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                    .foregroundStyle(NotchVaultTheme.blue)
-                                Text("Test on Notch")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                            }
-                            .padding(.horizontal, 13)
-                            .frame(height: 30)
-                            .background(Capsule().fill(cardBackground))
-                            .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.75))
-                            .shadow(color: Color.black.opacity(isLight ? 0.04 : 0.22), radius: 3, y: 1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Test copy capture animation")
-                        .accessibilityHint("Previews the selected capture animation on the notch")
-                    }
-
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(), spacing: 10),
-                            GridItem(.flexible(), spacing: 10),
-                            GridItem(.flexible(), spacing: 10),
-                            GridItem(.flexible(), spacing: 10)
-                        ],
-                        spacing: 10
-                    ) {
-                        ForEach(NotchCopyAnimationStyle.allCases) { style in
-                            copyAnimationStyleCard(style)
-                        }
-                    }
-                }
-            }
-
-            // Card 4: Notch Opening Animation Style Picker (5 styles + Live Test Open!)
-            cardContainer {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .center, spacing: 12) {
-                        cardHeader(
-                            title: "Notch Opening Animation",
-                            subtitle: "Pick how the shelf expands and closes from the notch. Click any style to feel it live."
-                        )
-                        Spacer()
-                        Button {
-                            store.previewNotchOpenAnimation()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.up.and.down")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                    .foregroundStyle(NotchVaultTheme.indigo)
-                                Text("Test Open")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                            }
-                            .padding(.horizontal, 13)
-                            .frame(height: 30)
-                            .background(Capsule().fill(cardBackground))
-                            .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.75))
-                            .shadow(color: Color.black.opacity(isLight ? 0.04 : 0.22), radius: 3, y: 1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Test notch opening animation")
-                        .accessibilityHint("Previews the selected opening animation on the notch")
-                    }
-
-                    HStack(spacing: 10) {
-                        ForEach(NotchOpenAnimationStyle.allCases) { style in
-                            openAnimationStyleCard(style)
-                        }
-                    }
-                }
-            }
-
-            // Card 5: Quick Actions on Notch Items
+            // Card 3: Quick Actions on Notch Items
             cardContainer {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .center) {
@@ -994,20 +1015,9 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - 3. Behavior Tab (Full-Space Live Overview + Behavior Cards)
+    // MARK: - 3. Behavior Tab (Full-Width Behavior Cards)
     private var behaviorCard: some View {
-        let isMonitoringActive = !store.settings.isMonitoringPaused
-        return VStack(alignment: .leading, spacing: 14) {
-            // Live Behavior Status Strip
-            cardContainer {
-                HStack(spacing: 12) {
-                    statusPillTile("Notch Shelf", active: store.settings.showNotchPill, icon: "macbook.gen2", color: NotchVaultTheme.blue)
-                    statusPillTile("Hover Expand", active: store.settings.expandNotchOnHover, icon: "cursorarrow.motionlines", color: NotchVaultTheme.cyan)
-                    statusPillTile("Monitoring", active: isMonitoringActive, icon: "waveform.path.ecg", color: isMonitoringActive ? NotchVaultTheme.mint : NotchVaultTheme.amber)
-                    statusPillTile("On-Device AI", active: store.settings.enableAppleIntelligence, icon: "sparkles", color: NotchVaultTheme.violet)
-                }
-            }
-
+        VStack(alignment: .leading, spacing: 14) {
             // Single-Column Full-Width Behavior Rows
             VStack(spacing: 12) {
                 behaviorVisualCard(
@@ -1058,6 +1068,215 @@ public struct SettingsView: View {
 
             // Type-Based Sound Effects Card
             soundEffectsCard
+        }
+    }
+
+    // MARK: - 2.5 Animations Tab (All Animation Controls & Styles in One Place)
+    private var animationsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Card 1: Reduce Animation Toggle
+            cardContainer {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(NotchVaultTheme.violet.opacity(isLight ? 0.13 : 0.22))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "figure.walk.motion")
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(NotchVaultTheme.violet)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Reduce Animation")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("Override enabled animations with quick, calm fades.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 10)
+                    NotchVaultToggle(
+                        isOn: Binding(
+                            get: { store.settings.reduceMotionOverride },
+                            set: { val in store.updateSettings { $0.reduceMotionOverride = val } }
+                        ),
+                        tint: NotchVaultTheme.violet,
+                        isLight: isLight
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            // Card 2: Copy Capture Animation Style Picker
+            cardContainer {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
+                        cardHeader(
+                            title: "Copy Capture Animation",
+                            subtitle: "Choose how the notch reacts when you copy anything. Click any style to preview it live."
+                        )
+                        Spacer()
+                        Button {
+                            store.previewNotchCaptureAnimation()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(NotchVaultTheme.blue)
+                                Text("Test on Notch")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                            }
+                            .padding(.horizontal, 13)
+                            .frame(height: 30)
+                            .background(Capsule().fill(cardBackground))
+                            .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.75))
+                            .shadow(color: Color.black.opacity(isLight ? 0.04 : 0.22), radius: 3, y: 1)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Test copy capture animation")
+                        .accessibilityHint("Previews the selected capture animation on the notch")
+                    }
+
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10)
+                        ],
+                        spacing: 10
+                    ) {
+                        ForEach(NotchCopyAnimationStyle.allCases) { style in
+                            copyAnimationStyleCard(style)
+                        }
+                    }
+                }
+            }
+
+            // Card 3: Notch Opening Animation Style Picker
+            cardContainer {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
+                        cardHeader(
+                            title: "Notch Opening Animation",
+                            subtitle: "Pick how the shelf expands and closes from the notch. Click any style to feel it live."
+                        )
+                        Spacer()
+                        Button {
+                            store.previewNotchOpenAnimation()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.up.and.down")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(NotchVaultTheme.indigo)
+                                Text("Test Open")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                            }
+                            .padding(.horizontal, 13)
+                            .frame(height: 30)
+                            .background(Capsule().fill(cardBackground))
+                            .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.75))
+                            .shadow(color: Color.black.opacity(isLight ? 0.04 : 0.22), radius: 3, y: 1)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Test notch opening animation")
+                        .accessibilityHint("Previews the selected opening animation on the notch")
+                    }
+
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10)
+                        ],
+                        spacing: 10
+                    ) {
+                        ForEach(NotchOpenAnimationStyle.allCases) { style in
+                            openAnimationStyleCard(style)
+                        }
+                    }
+                }
+            }
+
+            // Card 4: Deletion Animation Style Picker
+            deleteAnimationCard
+        }
+    }
+
+    private var deleteAnimationCard: some View {
+        cardContainer {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 12) {
+                    cardHeader(
+                        title: "Deletion Animation",
+                        subtitle: "Choose how items disappear when deleted. Click any style to preview it."
+                    )
+                    Spacer()
+                    Button {
+                        triggerDeletePreview()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(NotchVaultTheme.coral)
+                            Text("Test Delete")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                        }
+                        .padding(.horizontal, 13)
+                        .frame(height: 30)
+                        .background(Capsule().fill(cardBackground))
+                        .overlay(Capsule().strokeBorder(cardBorder, lineWidth: 0.75))
+                        .shadow(color: Color.black.opacity(isLight ? 0.04 : 0.22), radius: 3, y: 1)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Test deletion animation")
+                    .accessibilityHint("Previews the selected deletion animation on the sample clip below")
+                }
+
+                HStack(spacing: 10) {
+                    ForEach(DeleteAnimationStyle.allCases) { style in
+                        deleteAnimationStyleCard(style)
+                    }
+                }
+
+                // Live miniature sample row to preview the selected delete animation
+                HStack(spacing: 10) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(NotchVaultTheme.coral)
+                        .frame(width: 28, height: 28)
+                        .background(NotchVaultTheme.coral.opacity(isLight ? 0.12 : 0.20), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Sample Clip Preview")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Text(store.settings.deleteAnimationStyle == .none
+                             ? "Instant removal · 0 ms delay"
+                             : (store.settings.deleteAnimationStyle == .fadeOut ? "Calm opacity fade · 160 ms" : "Particle dust sweep · 760 ms"))
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "trash")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(NotchVaultTheme.coral.opacity(0.85))
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(recessedFill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(cardBorder.opacity(0.75), lineWidth: 0.65))
+                .opacity(isPreviewingDelete && store.settings.deleteAnimationStyle == .none ? 0 : 1)
+                .vanishOnDelete(
+                    isDeleting: isPreviewingDelete,
+                    style: store.settings.deleteAnimationStyle,
+                    reduceMotion: store.settings.reduceMotionOverride,
+                    accentColor: NotchVaultTheme.coral,
+                    seed: 4242
+                )
+            }
         }
     }
 
@@ -1180,38 +1399,6 @@ public struct SettingsView: View {
                 .opacity(enabled ? 1.0 : 0.6)
             }
         }
-    }
-
-    private func statusPillTile(_ title: String, active: Bool, icon: String, color: Color) -> some View {
-        HStack(spacing: 8) {
-            ZStack {
-                Circle()
-                    .fill(active ? color.opacity(isLight ? 0.14 : 0.22) : Color.primary.opacity(0.06))
-                    .frame(width: 26, height: 26)
-                Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(active ? color : .secondary.opacity(0.6))
-            }
-            VStack(alignment: .leading, spacing: 0.5) {
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(active ? color : Color.secondary.opacity(0.4))
-                        .frame(width: 5.5, height: 5.5)
-                    Text(active ? "On" : "Off")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(active ? .secondary : .tertiary)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(recessedFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder.opacity(0.65), lineWidth: 0.6))
     }
 
     private func behaviorVisualCard<Visual: View>(
@@ -2724,6 +2911,7 @@ public struct SettingsView: View {
         let isSelected = store.settings.notchCopyAnimationStyle == style
         let previewAccent: Color = {
             switch style {
+            case .none: return Color(hex: "#64748B")
             case .auroraIngest: return NotchVaultTheme.indigo
             case .contourPulse: return NotchVaultTheme.blue
             case .shockwaveRipple: return NotchVaultTheme.cyan
@@ -2787,6 +2975,20 @@ public struct SettingsView: View {
     @ViewBuilder
     private func copyAnimationMiniPreview(_ style: NotchCopyAnimationStyle, accent: Color) -> some View {
         switch style {
+        case .none:
+            ZStack {
+                UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 7, bottomTrailingRadius: 7, topTrailingRadius: 0)
+                    .fill(Color.black)
+                    .frame(width: 68, height: 19)
+                    .overlay(
+                        UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 7, bottomTrailingRadius: 7, topTrailingRadius: 0)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
+                    )
+                Image(systemName: "circle.slash")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.65))
+            }
+
         case .auroraIngest:
             ZStack {
                 Circle().fill(NotchVaultTheme.blue.opacity(0.55)).frame(width: 28, height: 28).blur(radius: 8).offset(x: -16, y: 6)
@@ -2914,6 +3116,19 @@ public struct SettingsView: View {
     @ViewBuilder
     private func openAnimationMiniPreview(_ style: NotchOpenAnimationStyle) -> some View {
         switch style {
+        case .none:
+            ZStack {
+                UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 9, bottomTrailingRadius: 9, topTrailingRadius: 0)
+                    .fill(Color.black)
+                    .frame(width: 62, height: 24)
+                    .overlay(
+                        UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 9, bottomTrailingRadius: 9, topTrailingRadius: 0)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
+                    )
+                Image(systemName: "circle.slash")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.65))
+            }
         case .fluidSpring:
             VStack(spacing: 0) {
                 UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 10, bottomTrailingRadius: 10, topTrailingRadius: 0)
@@ -2965,6 +3180,140 @@ public struct SettingsView: View {
                     .overlay(alignment: .bottom) {
                         Capsule().fill(NotchVaultTheme.amber).frame(width: 30, height: 2).padding(.bottom, 4)
                     }
+            }
+        }
+    }
+
+    private func triggerDeletePreview() {
+        deletePreviewTask?.cancel()
+        isPreviewingDelete = false
+        let style = store.settings.deleteAnimationStyle
+        let delayNS: UInt64 = {
+            switch style {
+            case .none: return 260_000_000
+            case .fadeOut: return 420_000_000
+            case .particleVanish: return store.settings.reduceMotionOverride ? 420_000_000 : 1_050_000_000
+            }
+        }()
+        deletePreviewTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            switch style {
+            case .none:
+                isPreviewingDelete = true
+            case .fadeOut:
+                withAnimation(.easeOut(duration: 0.16)) {
+                    isPreviewingDelete = true
+                }
+            case .particleVanish:
+                withAnimation(store.settings.reduceMotionOverride ? .easeOut(duration: 0.16) : NotchVaultMotion.vanish) {
+                    isPreviewingDelete = true
+                }
+            }
+            try? await Task.sleep(nanoseconds: delayNS)
+            guard !Task.isCancelled else { return }
+            isPreviewingDelete = false
+        }
+    }
+
+    private func deleteAnimationStyleCard(_ style: DeleteAnimationStyle) -> some View {
+        let isSelected = store.settings.deleteAnimationStyle == style
+        return Button {
+            store.updateSettings { $0.deleteAnimationStyle = style }
+            triggerDeletePreview()
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isLight ? Color(hex: "#F1F5FB") : Color(hex: "#090D16"))
+                        .frame(height: 52)
+                    deleteAnimationMiniPreview(style)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(alignment: .topTrailing) {
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white, NotchVaultTheme.blue)
+                            .padding(5)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: style.systemImage)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isSelected ? NotchVaultTheme.blue : .secondary)
+                        Text(style.rawValue)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                    Text(style.subtitle)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(isSelected ? (isLight ? Color.white : NotchVaultTheme.blue.opacity(0.14)) : recessedFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(isSelected ? NotchVaultTheme.blue : cardBorder.opacity(0.8), lineWidth: isSelected ? 1.5 : 0.7)
+            )
+            .shadow(color: isSelected ? NotchVaultTheme.blue.opacity(isLight ? 0.14 : 0.25) : .clear, radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func deleteAnimationMiniPreview(_ style: DeleteAnimationStyle) -> some View {
+        switch style {
+        case .none:
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                    .frame(width: 68, height: 24)
+                Image(systemName: "circle.slash")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.secondary.opacity(0.75))
+            }
+        case .fadeOut:
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(NotchVaultTheme.coral.opacity(0.85))
+                    .frame(width: 24, height: 20)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(NotchVaultTheme.coral.opacity(0.45))
+                    .frame(width: 24, height: 20)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(NotchVaultTheme.coral.opacity(0.18))
+                    .frame(width: 24, height: 20)
+            }
+        case .particleVanish:
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isLight ? Color(hex: "#0F172A").opacity(0.80) : Color(hex: "#FCD34D").opacity(0.85))
+                    .frame(width: 34, height: 22)
+                VStack(spacing: 3) {
+                    HStack(spacing: 4) {
+                        Circle().fill(isLight ? NotchVaultTheme.blue : Color(hex: "#F59E0B")).frame(width: 4, height: 4)
+                        Circle().fill(isLight ? NotchVaultTheme.indigo : Color(hex: "#FEF08A")).frame(width: 2.5, height: 2.5)
+                    }
+                    HStack(spacing: 5) {
+                        Circle().fill(isLight ? Color(hex: "#1E293B") : Color(hex: "#FCD34D")).frame(width: 3, height: 3)
+                        Circle().fill(isLight ? NotchVaultTheme.blue.opacity(0.6) : Color(hex: "#D97706")).frame(width: 3.5, height: 3.5)
+                    }
+                    HStack(spacing: 3) {
+                        Circle().fill(isLight ? Color(hex: "#475569") : Color(hex: "#FFFBEB")).frame(width: 2.5, height: 2.5)
+                        Circle().fill(isLight ? NotchVaultTheme.indigo.opacity(0.5) : Color(hex: "#F59E0B")).frame(width: 2, height: 2)
+                    }
+                }
             }
         }
     }

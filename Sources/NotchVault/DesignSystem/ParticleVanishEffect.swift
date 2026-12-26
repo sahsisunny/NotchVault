@@ -1,9 +1,11 @@
 import SwiftUI
+import NotchVaultCore
 
 /// GPU-rendered directional particle disintegration effect ("crumble into dust and vanish").
 /// Zero overhead at rest: the `TimelineView` and `Canvas` only mount while `isDeleting` is true.
 public struct ParticleVanishModifier: ViewModifier {
     let isDeleting: Bool
+    let style: DeleteAnimationStyle
     let reduceMotion: Bool
     let subtle: Bool
     let accentColor: Color
@@ -22,7 +24,9 @@ public struct ParticleVanishModifier: ViewModifier {
     private var maskHoleCount: Int { subtle ? 64 : 42 }
 
     public func body(content: Content) -> some View {
-        if reduceMotion {
+        if style == .none {
+            content
+        } else if style == .fadeOut || reduceMotion {
             content
                 .opacity(isDeleting ? 0 : 1)
                 .allowsHitTesting(!isDeleting)
@@ -309,9 +313,10 @@ private struct SeededRNG {
 }
 
 public extension View {
-    /// Dissolves the view into animated drifting particles before removal.
+    /// Applies the configured delete animation (none, fade out, or drifting dust) before removal.
     func vanishOnDelete(
         isDeleting: Bool,
+        style: DeleteAnimationStyle = .none,
         reduceMotion: Bool = false,
         subtle: Bool = false,
         accentColor: Color = NotchVaultTheme.blue,
@@ -320,6 +325,7 @@ public extension View {
         modifier(
             ParticleVanishModifier(
                 isDeleting: isDeleting,
+                style: style,
                 reduceMotion: reduceMotion,
                 subtle: subtle,
                 accentColor: accentColor,

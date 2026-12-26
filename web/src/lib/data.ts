@@ -1,5 +1,5 @@
-export const APP_VERSION = "1.0.0";
-export const RELEASE_DATE = "2026-12-25";
+export const APP_VERSION = "1.0.1";
+export const RELEASE_DATE = "2026-12-26";
 export const CREATOR_NAME = "Sunny Sahsi";
 export const CREATOR_URL = "https://sunnysahsi.com";
 export const GITHUB_URL = "https://github.com/sahsisunny";
@@ -452,7 +452,7 @@ export interface FaqItem {
 export const FAQ_ITEMS: FaqItem[] = [
   {
     q: "Does NotchVault send my clipboard to the cloud?",
-    a: "Never. Zero network requests, zero analytics, and zero third-party packages. History, collections, images, and settings remain strictly on disk under ~/Library/Application Support/NotchVault.",
+    a: "Never. Zero clipboard uploads, zero analytics, and zero third-party packages. History, collections, images, and settings stay strictly on disk under ~/Library/Application Support/NotchVault. Optional update checks contact GitHub Releases over HTTPS only and can be turned off in About.",
   },
   {
     q: "How are passwords and API keys protected?",

@@ -239,7 +239,7 @@ export function ParticleVanishSection() {
             Delete into dust.
           </h2>
           <p className={`mt-3 text-base ${darkMode ? "text-slate-400" : "text-slate-600"}`}>
-            170 seeded particles. Gold stardust in dark mode, obsidian &amp; royal-blue ink in light.
+            Optional effect (None by default) · 170 seeded particles. Gold stardust in dark mode, obsidian &amp; royal-blue ink in light.
           </p>
 
           <div className="mt-6 flex flex-wrap gap-2.5">

@@ -140,6 +140,7 @@ public struct QuickPopupView: View {
                                         .id(item.id)
                                         .vanishOnDelete(
                                             isDeleting: store.deletingItemIDs.contains(item.id),
+                                            style: store.settings.deleteAnimationStyle,
                                             reduceMotion: reduceMotion || store.settings.reduceMotionOverride,
                                             accentColor: item.kind.badgeColor,
                                             seed: item.id.hashValue
@@ -169,6 +170,7 @@ public struct QuickPopupView: View {
                             .id(selected.id)
                             .vanishOnDelete(
                                 isDeleting: store.deletingItemIDs.contains(selected.id),
+                                style: store.settings.deleteAnimationStyle,
                                 reduceMotion: reduceMotion || store.settings.reduceMotionOverride,
                                 subtle: true,
                                 accentColor: selected.kind.badgeColor,

@@ -126,7 +126,7 @@ export default function OpenGraphImage() {
               fontWeight: 700,
             }}
           >
-            NotchVault v1.0.0 · Native Swift 6 · macOS 14+
+            NotchVault v1.0.1 · Native Swift 6 · macOS 14+
           </div>
 
           <div

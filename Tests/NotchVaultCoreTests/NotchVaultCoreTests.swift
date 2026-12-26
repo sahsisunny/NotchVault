@@ -314,19 +314,99 @@ final class NotchVaultCoreTests: XCTestCase {
         XCTAssertEqual(decoded.historyLimit, 250)
         XCTAssertEqual(decoded.appearanceMode, .dark)
         XCTAssertEqual(decoded.notchAppearanceMode, .matchApp)
-        XCTAssertEqual(decoded.notchCopyAnimationStyle, .auroraIngest)
-        XCTAssertEqual(decoded.notchOpenAnimationStyle, .fluidSpring)
+        XCTAssertEqual(decoded.notchCopyAnimationStyle, .none)
+        XCTAssertEqual(decoded.notchOpenAnimationStyle, .none)
+        XCTAssertEqual(decoded.deleteAnimationStyle, .none)
         XCTAssertEqual(decoded.enableCopySounds, false)
         XCTAssertEqual(decoded.soundVolume, 0.45, accuracy: 0.001)
         XCTAssertEqual(decoded.notchQuickActions, [.copy, .pin])
 
-        let customJSON = Data(#"{"notchQuickActions":["Copy","Fix Title","Delete"],"notchCopyAnimationStyle":"Shockwave Ripple","notchOpenAnimationStyle":"Origami Unfold","enableCopySounds":true,"soundVolume":0.7}"#.utf8)
+        let customJSON = Data(#"{"notchQuickActions":["Copy","Fix Title","Delete"],"notchCopyAnimationStyle":"Shockwave Ripple","notchOpenAnimationStyle":"Origami Unfold","deleteAnimationStyle":"Particle Dust","enableCopySounds":true,"soundVolume":0.7}"#.utf8)
         let custom = try JSONDecoder().decode(AppSettings.self, from: customJSON)
         XCTAssertEqual(custom.notchQuickActions, [.copy, .smartTitle, .delete])
         XCTAssertEqual(custom.notchCopyAnimationStyle, .shockwaveRipple)
         XCTAssertEqual(custom.notchOpenAnimationStyle, .origamiUnfold)
+        XCTAssertEqual(custom.deleteAnimationStyle, .particleVanish)
         XCTAssertEqual(custom.enableCopySounds, true)
         XCTAssertEqual(custom.soundVolume, 0.7, accuracy: 0.001)
+
+        let fresh = AppSettings()
+        XCTAssertEqual(fresh.notchCopyAnimationStyle, .none)
+        XCTAssertEqual(fresh.notchOpenAnimationStyle, .none)
+        XCTAssertEqual(fresh.deleteAnimationStyle, .none)
+        XCTAssertEqual(fresh.enableCopySounds, false)
+        XCTAssertEqual(fresh.autoCheckUpdates, true)
+        XCTAssertEqual(fresh.autoInstallUpdates, false)
+    }
+
+    func testAppUpdateLogicVersionParsingAndReleaseValidation() throws {
+        XCTAssertTrue(AppUpdateLogic.isNewerVersion("v1.0.1", than: "1.0.0"))
+        XCTAssertTrue(AppUpdateLogic.isNewerVersion("1.10.0", than: "1.2.0"))
+        XCTAssertTrue(AppUpdateLogic.isNewerVersion("1.0.0", than: "1.0.0-beta.1"))
+        XCTAssertFalse(AppUpdateLogic.isNewerVersion("v1.0.0", than: "1.0.0"))
+        XCTAssertFalse(AppUpdateLogic.isNewerVersion("0.9.9", than: "1.0.0"))
+        XCTAssertFalse(AppUpdateLogic.isNewerVersion("invalid", than: "1.0.0"))
+
+        let manifest = """
+        c16a97a6b0232ea6aed9aeb3179954b3b5fb46bd3f42bee0029e8d6de088d54d  NotchVault-1.0.1-macOS.dmg
+        0368df4769e809be42361b4ce6fd756ba3b48c212f013ce5c5127f778e455332  NotchVault-1.0.1-macOS.zip
+        """
+        XCTAssertEqual(
+            AppUpdateLogic.parseSHA256(forFileName: "NotchVault-1.0.1-macOS.zip", from: manifest),
+            "0368df4769e809be42361b4ce6fd756ba3b48c212f013ce5c5127f778e455332"
+        )
+        XCTAssertNil(AppUpdateLogic.parseSHA256(forFileName: "Other.zip", from: manifest))
+
+        let releaseJSON = Data(#"""
+        {
+          "tag_name": "v1.0.1",
+          "name": "NotchVault v1.0.1",
+          "draft": false,
+          "prerelease": false,
+          "published_at": "2026-12-26T01:00:00Z",
+          "html_url": "https://github.com/sahsisunny/NotchVault/releases/tag/v1.0.1",
+          "body": "## NotchVault v1.0.1\n\n### Added\n- **In-app auto updates** with [GitHub Releases](https://github.com/sahsisunny/NotchVault/releases) support\n- `None` option for _all_ animations\n\n### Fixed\n- *fix(app):* launch crash on macOS 15 by @sahsisunny in https://github.com/sahsisunny/NotchVault/pull/12\n\n### Downloads & Checksums\n- **`NotchVault-1.0.1-macOS.zip`** — SHA-256: `abc`\n\n```bash\nxattr -dr com.apple.quarantine /Applications/NotchVault.app\n```\n**Full Changelog**: https://github.com/sahsisunny/NotchVault/compare/v1.0.0...v1.0.1",
+          "assets": [
+            {
+              "name": "NotchVault-1.0.1-macOS.zip",
+              "browser_download_url": "https://github.com/sahsisunny/NotchVault/releases/download/v1.0.1/NotchVault-1.0.1-macOS.zip",
+              "size": 5340891
+            },
+            {
+              "name": "SHA256SUMS.txt",
+              "browser_download_url": "https://github.com/sahsisunny/NotchVault/releases/download/v1.0.1/SHA256SUMS.txt",
+              "size": 186
+            }
+          ]
+        }
+        """#.utf8)
+        let release = try XCTUnwrap(AppUpdateLogic.parseLatestRelease(jsonData: releaseJSON))
+        XCTAssertEqual(release.tagName, "v1.0.1")
+        XCTAssertEqual(release.version, "1.0.1")
+        XCTAssertEqual(release.zipAssetName, "NotchVault-1.0.1-macOS.zip")
+        XCTAssertNotNil(release.checksumURL)
+        XCTAssertEqual(release.noteGroups.map(\.title), ["New", "Fixed"])
+        XCTAssertEqual(release.notes, [
+            "In-app auto updates with GitHub Releases support",
+            "None option for all animations",
+            "Launch crash on macOS 15"
+        ])
+
+        let untrustedJSON = Data(#"""
+        {
+          "tag_name": "v9.9.9",
+          "draft": false,
+          "prerelease": false,
+          "assets": [
+            {
+              "name": "NotchVault-9.9.9-macOS.zip",
+              "browser_download_url": "http://evil.example.com/NotchVault.zip",
+              "size": 123
+            }
+          ]
+        }
+        """#.utf8)
+        XCTAssertNil(AppUpdateLogic.parseLatestRelease(jsonData: untrustedJSON))
     }
 
     func testLegacyHistoryAutoMigratesToV2Envelope() throws {

@@ -808,13 +808,22 @@ public final class ClipboardStore: ObservableObject {
             settings: settings
         )
         let event = NotchLiveEvent(label: chosen.0, kind: chosen.1)
-        withAnimation(NotchVaultMotion.notchMorph) {
+        let animate = !settings.reduceMotionOverride && settings.notchCopyAnimationStyle != .none
+        if animate {
+            withAnimation(NotchVaultMotion.notchMorph) {
+                liveNotchEvent = event
+            }
+        } else {
             liveNotchEvent = event
         }
         Task {
             try? await Task.sleep(nanoseconds: 1_900_000_000)
             if self.liveNotchEvent?.id == event.id {
-                withAnimation(NotchVaultMotion.notchMorph) {
+                if !self.settings.reduceMotionOverride && self.settings.notchCopyAnimationStyle != .none {
+                    withAnimation(NotchVaultMotion.notchMorph) {
+                        self.liveNotchEvent = nil
+                    }
+                } else {
                     self.liveNotchEvent = nil
                 }
             }
@@ -853,13 +862,22 @@ public final class ClipboardStore: ObservableObject {
         )
         guard settings.showLiveCopyPulseInNotch else { return }
         let event = NotchLiveEvent(label: label, kind: kind)
-        withAnimation(NotchVaultMotion.notchMorph) {
+        let animate = !settings.reduceMotionOverride && settings.notchCopyAnimationStyle != .none
+        if animate {
+            withAnimation(NotchVaultMotion.notchMorph) {
+                liveNotchEvent = event
+            }
+        } else {
             liveNotchEvent = event
         }
         Task {
             try? await Task.sleep(nanoseconds: 1_900_000_000)
             if self.liveNotchEvent?.id == event.id {
-                withAnimation(NotchVaultMotion.notchMorph) {
+                if !self.settings.reduceMotionOverride && self.settings.notchCopyAnimationStyle != .none {
+                    withAnimation(NotchVaultMotion.notchMorph) {
+                        self.liveNotchEvent = nil
+                    }
+                } else {
                     self.liveNotchEvent = nil
                 }
             }
@@ -1003,19 +1021,27 @@ public final class ClipboardStore: ObservableObject {
         // Clear the macOS system clipboard immediately if this deleted item is currently on it.
         let clearedClipboard = clearPasteboardIfMatching(anyOf: [item])
 
-        let performRemoval: @MainActor () -> Void = { [weak self] in
+        let deleteStyle = settings.deleteAnimationStyle
+        let performRemoval: @MainActor (Animation?) -> Void = { [weak self] collapseAnimation in
             guard let self else { return }
             let nextSelectedID = self.nextSelectionAfterDeleting(item)
             if let img = item.imageFileName {
                 self.imageCache.removeValue(forKey: img)
                 self.storage.deleteImage(fileName: img)
             }
-            withAnimation(self.settings.reduceMotionOverride ? .easeOut(duration: 0.14) : NotchVaultMotion.vanishCollapse) {
+            let applyRemoval = {
                 self.deletingItemIDs.remove(item.id)
                 self.items.removeAll { $0.id == item.id }
                 if self.selectedItemID == item.id {
                     self.selectedItemID = nextSelectedID
                 }
+            }
+            if let collapseAnimation {
+                withAnimation(collapseAnimation) {
+                    applyRemoval()
+                }
+            } else {
+                applyRemoval()
             }
             self.storage.saveHistory(self.items)
             self.showToast(clearedClipboard ? "Deleted item & cleared clipboard" : "Deleted item")
@@ -1024,19 +1050,36 @@ public final class ClipboardStore: ObservableObject {
             }
         }
 
-        if settings.reduceMotionOverride {
-            SoundEffectsManager.shared.playDelete(settings: settings)
-            performRemoval()
-            return
-        }
-
         SoundEffectsManager.shared.playDelete(settings: settings)
-        withAnimation(NotchVaultMotion.vanish) {
-            _ = deletingItemIDs.insert(item.id)
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 780_000_000)
-            performRemoval()
+        switch deleteStyle {
+        case .none:
+            performRemoval(nil)
+        case .fadeOut:
+            withAnimation(.easeOut(duration: 0.16)) {
+                _ = deletingItemIDs.insert(item.id)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                performRemoval(.easeOut(duration: 0.14))
+            }
+        case .particleVanish:
+            if settings.reduceMotionOverride {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    _ = deletingItemIDs.insert(item.id)
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    performRemoval(.easeOut(duration: 0.14))
+                }
+            } else {
+                withAnimation(NotchVaultMotion.vanish) {
+                    _ = deletingItemIDs.insert(item.id)
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 780_000_000)
+                    performRemoval(NotchVaultMotion.vanishCollapse)
+                }
+            }
         }
     }
 
@@ -1132,7 +1175,8 @@ public final class ClipboardStore: ObservableObject {
 
         let clearedClipboard = clearPasteboardIfMatching(anyOf: matching)
 
-        let performRemoval: @MainActor () -> Void = { [weak self] in
+        let deleteStyle = settings.deleteAnimationStyle
+        let performRemoval: @MainActor (Animation?) -> Void = { [weak self] collapseAnimation in
             guard let self else { return }
             let removeIDs = Set(matching.map(\.id))
             var removedImage = false
@@ -1143,12 +1187,19 @@ public final class ClipboardStore: ObservableObject {
                     removedImage = true
                 }
             }
-            withAnimation(self.settings.reduceMotionOverride ? .easeOut(duration: 0.14) : NotchVaultMotion.vanishCollapse) {
+            let applyRemoval = {
                 self.deletingItemIDs.subtract(removeIDs)
                 self.items.removeAll { removeIDs.contains($0.id) }
                 if let current = self.selectedItemID, removeIDs.contains(current) {
                     self.selectedItemID = self.workspaceItems.first?.id
                 }
+            }
+            if let collapseAnimation {
+                withAnimation(collapseAnimation) {
+                    applyRemoval()
+                }
+            } else {
+                applyRemoval()
             }
             self.storage.saveHistory(self.items)
             let base = matching.count == 1 ? "Deleted item" : "Deleted \(matching.count) items"
@@ -1159,17 +1210,35 @@ public final class ClipboardStore: ObservableObject {
         }
 
         SoundEffectsManager.shared.playDelete(settings: settings)
-        if settings.reduceMotionOverride {
-            performRemoval()
-            return
-        }
-
-        withAnimation(NotchVaultMotion.vanish) {
-            deletingItemIDs.formUnion(matching.map(\.id))
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 780_000_000)
-            performRemoval()
+        switch deleteStyle {
+        case .none:
+            performRemoval(nil)
+        case .fadeOut:
+            withAnimation(.easeOut(duration: 0.16)) {
+                deletingItemIDs.formUnion(matching.map(\.id))
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                performRemoval(.easeOut(duration: 0.14))
+            }
+        case .particleVanish:
+            if settings.reduceMotionOverride {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    deletingItemIDs.formUnion(matching.map(\.id))
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    performRemoval(.easeOut(duration: 0.14))
+                }
+            } else {
+                withAnimation(NotchVaultMotion.vanish) {
+                    deletingItemIDs.formUnion(matching.map(\.id))
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 780_000_000)
+                    performRemoval(NotchVaultMotion.vanishCollapse)
+                }
+            }
         }
     }
 
@@ -1392,7 +1461,7 @@ public final class ClipboardStore: ObservableObject {
     private static func seedDemoItems() -> [ClipboardItem] {
         [
             ClipboardItem(
-                content: "{\n  \"project\": \"NotchVault\",\n  \"version\": \"1.0.0\",\n  \"design\": \"Liquid Glass\",\n  \"features\": [\"notch\", \"vault\", \"files\", \"images\", \"jwt\", \"sql\"],\n  \"localFirst\": true\n}",
+                content: "{\n  \"project\": \"NotchVault\",\n  \"version\": \"1.0.1\",\n  \"design\": \"Liquid Glass\",\n  \"features\": [\"notch\", \"vault\", \"files\", \"images\", \"jwt\", \"sql\"],\n  \"localFirst\": true\n}",
                 kind: .json,
                 language: "json",
                 timestamp: Date().addingTimeInterval(-35),

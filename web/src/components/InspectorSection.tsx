@@ -292,7 +292,7 @@ export function InspectorSection() {
                           </button>
                           {treeOpen && (
                             <div className="ml-5 mt-2 space-y-1.5 border-l border-slate-200 pl-3">
-                              <div><span className="text-[#4F46E5]">&quot;version&quot;</span>: <span className="text-[#059669]">&quot;1.0.0&quot;</span></div>
+                              <div><span className="text-[#4F46E5]">&quot;version&quot;</span>: <span className="text-[#059669]">&quot;1.0.1&quot;</span></div>
                               <div><span className="text-[#4F46E5]">&quot;storage&quot;</span>: <span className="text-[#059669]">&quot;local&quot;</span></div>
                               <div><span className="text-[#4F46E5]">&quot;encrypted&quot;</span>: <span className="text-[#2563EB]">true</span></div>
                               <div><span className="text-[#4F46E5]">&quot;itemsCount&quot;</span>: <span className="text-[#D97706]">48</span></div>
@@ -313,7 +313,7 @@ export function InspectorSection() {
                               : jsonMode === "swift"
                                 ? SAMPLE_SWIFT_MODEL
                                 : `{
-  "version": "1.0.0",
+  "version": "1.0.1",
   "storage": "local",
   "encrypted": true,
   "itemsCount": 48,

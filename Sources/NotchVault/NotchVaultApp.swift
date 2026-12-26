@@ -58,11 +58,12 @@ private enum EventMonitorHelper {
         }
     }
 
-    static func addLocalClickMonitor(_ handler: @escaping @Sendable (NSPoint) -> Void) -> Any? {
+    static func addLocalClickMonitor(_ handler: @escaping @Sendable (NSPoint, Int) -> Void) -> Any? {
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
             let point = NSEvent.mouseLocation
+            let windowNumber = event.windowNumber
             DispatchQueue.main.async {
-                handler(point)
+                handler(point, windowNumber)
             }
             return event
         }
@@ -121,6 +122,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !store.settings.hasCompletedOnboarding {
             openWorkspace()
         }
+
+        UpdateManager.shared.configureBackgroundChecks(
+            autoCheckEnabled: { [weak self] in self?.store.settings.autoCheckUpdates ?? false },
+            autoInstallEnabled: { [weak self] in self?.store.settings.autoInstallUpdates ?? false },
+            onUpdateFound: { [weak self] release in
+                self?.store.showToast("Update available: NotchVault \(release.tagName)")
+            }
+        )
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -135,6 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        UpdateManager.shared.stopBackgroundChecks()
         wakeRefreshTask?.cancel()
         wakeRefreshTask = nil
         titlebarAligner?.invalidate()
@@ -156,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func setupOutsideClickMonitors() {
-        let handleOutsideClick: @Sendable (NSPoint) -> Void = { [weak self] screenPoint in
+        let handleOutsideClick: @Sendable (NSPoint, Int?) -> Void = { [weak self] screenPoint, clickedWindowNumber in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
@@ -164,8 +174,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         let windowPoint = panel.convertPoint(fromScreen: screenPoint)
                         let viewPoint = hosting.convert(windowPoint, from: nil)
                         if !hosting.activeNotchRect.contains(viewPoint) && !self.store.isPreviewingNotchSize {
-                            withAnimation(NotchVaultMotion.notchMorph) {
+                            let isInstant = self.store.settings.reduceMotionOverride || self.store.settings.notchOpenAnimationStyle == .none
+                            if isInstant {
                                 self.store.isNotchExpanded = false
+                            } else {
+                                withAnimation(NotchVaultMotion.notchMorph) {
+                                    self.store.isNotchExpanded = false
+                                }
                             }
                         }
                     }
@@ -175,12 +190,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                             popup.orderOut(nil)
                         }
                     }
+                    // Dismiss any open modal sheet when the user clicks the parent window outside it
+                    // (skip confirmation alerts and clicks inside child popovers/menus/panels).
+                    if let clickedWindowNumber,
+                       let parent = self.workspaceWindow,
+                       let sheet = parent.attachedSheet,
+                       clickedWindowNumber == parent.windowNumber
+                           || (clickedWindowNumber != sheet.windowNumber
+                               && NSApp.window(withWindowNumber: clickedWindowNumber)?.sheetParent === parent),
+                       sheet.isVisible,
+                       sheet.attachedSheet == nil,
+                       sheet.sheets.isEmpty,
+                       !sheet.className.localizedCaseInsensitiveContains("alert"),
+                       !sheet.className.localizedCaseInsensitiveContains("savepanel"),
+                       !sheet.className.localizedCaseInsensitiveContains("openpanel"),
+                       !sheet.frame.contains(screenPoint) {
+                        parent.endSheet(sheet, returnCode: .cancel)
+                    }
                 }
             }
         }
 
-        globalClickMonitor = EventMonitorHelper.addGlobalClickMonitor(handleOutsideClick)
-        localClickMonitor = EventMonitorHelper.addLocalClickMonitor(handleOutsideClick)
+        globalClickMonitor = EventMonitorHelper.addGlobalClickMonitor { point in
+            handleOutsideClick(point, nil)
+        }
+        localClickMonitor = EventMonitorHelper.addLocalClickMonitor { point, windowNumber in
+            handleOutsideClick(point, windowNumber)
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -301,6 +337,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(appearanceRoot)
 
         menu.addItem(.separator())
+
+        let updateItem = makeMenuItem(
+            title: "Check for Updates…",
+            symbol: "arrow.triangle.2.circlepath",
+            action: #selector(checkForUpdatesFromMenu)
+        )
+        menu.addItem(updateItem)
 
         let aboutItem = makeMenuItem(
             title: "About NotchVault",
@@ -742,6 +785,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
               let id = UUID(uuidString: raw),
               let item = store.items.first(where: { $0.id == id }) else { return }
         store.copyItem(item)
+    }
+
+    @objc func checkForUpdatesFromMenu() {
+        store.requestedAboutNavigation = true
+        openWorkspace()
+        UpdateManager.shared.checkForUpdates(userInitiated: true, autoInstall: false)
     }
 
     @objc func openAboutFromMenu() {

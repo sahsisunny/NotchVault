@@ -2,7 +2,8 @@
 
 ## Local-First Architecture
 
-- **No network access:** NotchVault performs zero cloud uploads, telemetry, or remote API calls.
+- **No clipboard uploads or telemetry:** NotchVault performs zero cloud uploads, analytics, or tracking.
+- **Verified in-app updates:** Optional update checks make read-only HTTPS requests to GitHub Releases only (restricted to official GitHub asset hosts, toggleable in **About**). Downloads must pass `SHA256SUMS.txt` hash verification, bundle identifier/version checks, and `codesign --verify --deep --strict` before replacing the app.
 - **Storage:** History, collections, settings, and images are saved locally in `~/Library/Application Support/NotchVault`.
 - **Secrets Vault:** Detected credentials and manually added secrets are encrypted with **AES-256-GCM** using a 256-bit symmetric key stored in macOS Keychain under `com.notchvault.clipboard.vault` with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`.
 - **Zero AI processing on Vault items:** Encrypted secrets are excluded from on-device tagging, categorization, and inspection helpers.

@@ -469,6 +469,7 @@ public enum NotchAppearanceMode: String, Codable, CaseIterable, Identifiable, Se
 }
 
 public enum NotchCopyAnimationStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case none = "None"
     case auroraIngest = "Aurora Ingest"
     case contourPulse = "Contour Pulse"
     case shockwaveRipple = "Shockwave Ripple"
@@ -478,6 +479,7 @@ public enum NotchCopyAnimationStyle: String, Codable, CaseIterable, Identifiable
 
     public var subtitle: String {
         switch self {
+        case .none: return "Instant banner, zero capture effects."
         case .auroraIngest: return "Magnetic comet streams & liquid aurora."
         case .contourPulse: return "Racing neon rim, sonar & sparkles."
         case .shockwaveRipple: return "Expanding concentric light ripples."
@@ -487,6 +489,7 @@ public enum NotchCopyAnimationStyle: String, Codable, CaseIterable, Identifiable
 
     public var systemImage: String {
         switch self {
+        case .none: return "circle.slash"
         case .auroraIngest: return "sparkles"
         case .contourPulse: return "rays"
         case .shockwaveRipple: return "dot.radiowaves.left.and.right"
@@ -496,6 +499,7 @@ public enum NotchCopyAnimationStyle: String, Codable, CaseIterable, Identifiable
 }
 
 public enum NotchOpenAnimationStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case none = "None"
     case fluidSpring = "Fluid Spring"
     case elasticBounce = "Elastic Bounce"
     case origamiUnfold = "Origami Unfold"
@@ -506,6 +510,7 @@ public enum NotchOpenAnimationStyle: String, Codable, CaseIterable, Identifiable
 
     public var subtitle: String {
         switch self {
+        case .none: return "Instant open & close, zero motion."
         case .fluidSpring: return "Smooth Dynamic Island morph."
         case .elasticBounce: return "Lively rubbery overshoot pop."
         case .origamiUnfold: return "3D hinge unfold from top bezel."
@@ -516,11 +521,36 @@ public enum NotchOpenAnimationStyle: String, Codable, CaseIterable, Identifiable
 
     public var systemImage: String {
         switch self {
+        case .none: return "circle.slash"
         case .fluidSpring: return "waveform.path"
         case .elasticBounce: return "circle.dotted"
         case .origamiUnfold: return "rectangle.3.group"
         case .curtainReveal: return "arrow.down.to.line"
         case .snappyCrisp: return "bolt.fill"
+        }
+    }
+}
+
+public enum DeleteAnimationStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case none = "None"
+    case fadeOut = "Fade Out"
+    case particleVanish = "Particle Dust"
+
+    public var id: String { rawValue }
+
+    public var subtitle: String {
+        switch self {
+        case .none: return "Remove instantly with zero delay."
+        case .fadeOut: return "Quick, calm opacity fade."
+        case .particleVanish: return "Directional dust disintegration."
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .none: return "circle.slash"
+        case .fadeOut: return "circle.lefthalf.filled"
+        case .particleVanish: return "sparkles"
         }
     }
 }
@@ -616,12 +646,15 @@ public struct AppSettings: Codable, Sendable {
     public var notchAppearanceMode: NotchAppearanceMode
     public var notchCopyAnimationStyle: NotchCopyAnimationStyle
     public var notchOpenAnimationStyle: NotchOpenAnimationStyle
+    public var deleteAnimationStyle: DeleteAnimationStyle
     public var enableCopySounds: Bool
     public var soundVolume: Double
     public var notchQuickActions: [NotchQuickAction]
     public var followSystemLanguage: Bool
     public var userProfile: UserProfile
     public var storeSecretsInVault: Bool
+    public var autoCheckUpdates: Bool
+    public var autoInstallUpdates: Bool
 
     public init(
         historyLimit: Int = 500,
@@ -653,14 +686,17 @@ public struct AppSettings: Codable, Sendable {
         autoOrganizeCollections: Bool = true,
         appearanceMode: AppearanceMode = .system,
         notchAppearanceMode: NotchAppearanceMode = .matchApp,
-        notchCopyAnimationStyle: NotchCopyAnimationStyle = .auroraIngest,
-        notchOpenAnimationStyle: NotchOpenAnimationStyle = .fluidSpring,
+        notchCopyAnimationStyle: NotchCopyAnimationStyle = .none,
+        notchOpenAnimationStyle: NotchOpenAnimationStyle = .none,
+        deleteAnimationStyle: DeleteAnimationStyle = .none,
         enableCopySounds: Bool = false,
         soundVolume: Double = 0.45,
         notchQuickActions: [NotchQuickAction] = NotchQuickAction.defaults,
         followSystemLanguage: Bool = true,
         userProfile: UserProfile = .developer,
-        storeSecretsInVault: Bool = true
+        storeSecretsInVault: Bool = true,
+        autoCheckUpdates: Bool = true,
+        autoInstallUpdates: Bool = false
     ) {
         self.historyLimit = historyLimit
         self.retentionDays = retentionDays
@@ -687,12 +723,15 @@ public struct AppSettings: Codable, Sendable {
         self.notchAppearanceMode = notchAppearanceMode
         self.notchCopyAnimationStyle = notchCopyAnimationStyle
         self.notchOpenAnimationStyle = notchOpenAnimationStyle
+        self.deleteAnimationStyle = deleteAnimationStyle
         self.enableCopySounds = enableCopySounds
         self.soundVolume = soundVolume
         self.notchQuickActions = notchQuickActions
         self.followSystemLanguage = followSystemLanguage
         self.userProfile = userProfile
         self.storeSecretsInVault = storeSecretsInVault
+        self.autoCheckUpdates = autoCheckUpdates
+        self.autoInstallUpdates = autoInstallUpdates
     }
 
     public init(from decoder: Decoder) throws {
@@ -726,13 +765,16 @@ public struct AppSettings: Codable, Sendable {
         autoOrganizeCollections = try c.decodeIfPresent(Bool.self, forKey: .autoOrganizeCollections) ?? true
         appearanceMode = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
         notchAppearanceMode = try c.decodeIfPresent(NotchAppearanceMode.self, forKey: .notchAppearanceMode) ?? .matchApp
-        notchCopyAnimationStyle = try c.decodeIfPresent(NotchCopyAnimationStyle.self, forKey: .notchCopyAnimationStyle) ?? .auroraIngest
-        notchOpenAnimationStyle = try c.decodeIfPresent(NotchOpenAnimationStyle.self, forKey: .notchOpenAnimationStyle) ?? .fluidSpring
+        notchCopyAnimationStyle = try c.decodeIfPresent(NotchCopyAnimationStyle.self, forKey: .notchCopyAnimationStyle) ?? .none
+        notchOpenAnimationStyle = try c.decodeIfPresent(NotchOpenAnimationStyle.self, forKey: .notchOpenAnimationStyle) ?? .none
+        deleteAnimationStyle = try c.decodeIfPresent(DeleteAnimationStyle.self, forKey: .deleteAnimationStyle) ?? .none
         enableCopySounds = try c.decodeIfPresent(Bool.self, forKey: .enableCopySounds) ?? false
         soundVolume = try c.decodeIfPresent(Double.self, forKey: .soundVolume) ?? 0.45
         notchQuickActions = try c.decodeIfPresent([NotchQuickAction].self, forKey: .notchQuickActions) ?? NotchQuickAction.defaults
         followSystemLanguage = try c.decodeIfPresent(Bool.self, forKey: .followSystemLanguage) ?? true
         userProfile = try c.decodeIfPresent(UserProfile.self, forKey: .userProfile) ?? .developer
         storeSecretsInVault = try c.decodeIfPresent(Bool.self, forKey: .storeSecretsInVault) ?? true
+        autoCheckUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? true
+        autoInstallUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoInstallUpdates) ?? false
     }
 }

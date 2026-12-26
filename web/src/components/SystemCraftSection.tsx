@@ -269,12 +269,13 @@ export function SystemCraftSection() {
         {/* Lifecycle & Resilience Strip */}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2 text-[11.5px] font-medium text-slate-300">
           {[
+            "In-App Auto-Updates (SHA-256)",
             "Display Changes & External Monitors",
             "Spaces & Full-Screen Aware",
             "Wake-from-Sleep Resilience",
             "Multi-Select & Pagination",
             "Hide from Screen Sharing",
-            "Reduce Motion Support",
+            "None-by-Default Animations",
           ].map((pill) => (
             <span
               key={pill}

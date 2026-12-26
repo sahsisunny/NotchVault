@@ -6,7 +6,7 @@ import { EXCLUDED_PASSWORD_MANAGERS } from "@/lib/data";
 export const metadata: Metadata = {
   title: "Privacy",
   description:
-    "NotchVault stores clipboard history strictly on your Mac with zero network requests, zero analytics, configurable retention, and automatic password-manager exclusions.",
+    "NotchVault stores clipboard history strictly on your Mac with zero clipboard uploads, zero analytics, optional GitHub Releases update checks, and automatic password-manager exclusions.",
   alternates: { canonical: "/privacy" },
 };
 
@@ -48,9 +48,10 @@ export default function PrivacyPage() {
             <span className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#10B981]/14 text-[#059669]">
               <ShieldOff size={20} aria-hidden="true" />
             </span>
-            <h2 className="text-base font-bold text-slate-900">Zero Network &amp; Telemetry</h2>
+            <h2 className="text-base font-bold text-slate-900">Zero Telemetry &amp; Cloud Uploads</h2>
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
-              No analytics, no crash trackers, no ads, no accounts, and zero outbound network calls.
+              No analytics, no crash trackers, no ads, no accounts, and zero clipboard uploads.
+              Optional update checks contact GitHub Releases over HTTPS only and can be turned off in About.
             </p>
           </article>
 
