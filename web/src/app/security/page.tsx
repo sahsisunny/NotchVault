@@ -70,8 +70,17 @@ export default function SecurityPage() {
         <section className="nv-card-light mt-6 rounded-2xl p-6">
           <h2 className="text-base font-bold text-slate-900">Zero AI Processing on Vault Items</h2>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
-            Encrypted Vault items are strictly excluded from on-device tagging, categorization,
-            smart titles, and inspection helpers.
+            Encrypted Vault items and sensitive text are strictly excluded from on-device
+            Text Polish, tagging, categorization, smart titles, and inspection helpers.
+          </p>
+
+          <h2 className="mt-6 text-base font-bold text-slate-900">Zero Accessibility Permissions</h2>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            Global shortcuts (including{" "}
+            <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">⌘⇧P</code> for
+            Text Polish) use Carbon{" "}
+            <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">RegisterEventHotKey</code>{" "}
+            only. NotchVault does not request Accessibility, Input Monitoring, or synthetic keystroke permissions.
           </p>
 
           <h2 className="mt-6 text-base font-bold text-slate-900">Verified In-App Updates</h2>
@@ -91,7 +100,11 @@ export default function SecurityPage() {
           <h2 className="mt-6 text-base font-bold text-slate-900">Reporting a Vulnerability</h2>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">
             Please avoid opening public issues with exploit details. Contact the maintainer
-            privately via{" "}
+            privately via the{" "}
+            <Link href="/#contact" className="font-semibold text-[#2563EB] hover:underline">
+              contact form
+            </Link>
+            ,{" "}
             <a href={CREATOR_URL} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#2563EB] hover:underline">
               sunnysahsi.com
             </a>{" "}

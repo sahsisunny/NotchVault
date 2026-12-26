@@ -34,6 +34,7 @@ public enum AppleIntelligenceAction: String, CaseIterable, Identifiable, Sendabl
     case redactSensitive = "Redact Sensitive"
     case keyPoints = "Key Points"
     case renameSuggestion = "Rename Suggestion"
+    case polishIndianEnglish = "Polish"
     case rewritePolish = "Rewrite / Polish"
     case fixGrammar = "Fix Grammar"
     case suggestPalette = "Suggest Palette"
@@ -57,6 +58,7 @@ public enum AppleIntelligenceAction: String, CaseIterable, Identifiable, Sendabl
         case .redactSensitive: return "eye.slash"
         case .keyPoints: return "list.bullet"
         case .renameSuggestion: return "character.cursor.ibeam"
+        case .polishIndianEnglish: return "character.bubble"
         case .rewritePolish: return "wand.and.stars"
         case .fixGrammar: return "textformat.abc"
         case .suggestPalette: return "paintpalette"
@@ -66,7 +68,7 @@ public enum AppleIntelligenceAction: String, CaseIterable, Identifiable, Sendabl
 
     public var isReplaceableResult: Bool {
         switch self {
-        case .addComments, .rewritePolish, .fixGrammar, .generateModel:
+        case .addComments, .polishIndianEnglish, .rewritePolish, .fixGrammar, .generateModel:
             return true
         default:
             return false
@@ -95,8 +97,30 @@ public enum AppleIntelligenceAction: String, CaseIterable, Identifiable, Sendabl
         case .hexColor:
             return [.suggestPalette, .accessibilityCheck]
         default:
-            return [.summarize, .rewritePolish, .smartTitle, .fixGrammar]
+            return [.summarize, .polishIndianEnglish, .rewritePolish, .smartTitle, .fixGrammar]
         }
+    }
+}
+
+public struct TextPolishResult: Equatable, Sendable {
+    public let originalText: String
+    public let polishedText: String
+    public let usedOnDeviceModel: Bool
+    public let didChange: Bool
+    public let unavailableReason: String?
+
+    public init(
+        originalText: String,
+        polishedText: String,
+        usedOnDeviceModel: Bool,
+        didChange: Bool,
+        unavailableReason: String? = nil
+    ) {
+        self.originalText = originalText
+        self.polishedText = polishedText
+        self.usedOnDeviceModel = usedOnDeviceModel
+        self.didChange = didChange
+        self.unavailableReason = unavailableReason
     }
 }
 
@@ -106,19 +130,22 @@ public struct AppleIntelligenceInsight: Equatable, Sendable {
     public let usedOnDeviceModel: Bool
     public let suggestedCollectionName: String?
     public let question: String?
+    public let isError: Bool
 
     public init(
         action: AppleIntelligenceAction,
         text: String,
         usedOnDeviceModel: Bool,
         suggestedCollectionName: String? = nil,
-        question: String? = nil
+        question: String? = nil,
+        isError: Bool = false
     ) {
         self.action = action
         self.text = text
         self.usedOnDeviceModel = usedOnDeviceModel
         self.suggestedCollectionName = suggestedCollectionName
         self.question = question
+        self.isError = isError
     }
 }
 
@@ -144,6 +171,26 @@ public final class AppleIntelligenceService {
         return .unavailable(reason: "Requires macOS 26+ with Apple Intelligence")
         #else
         return .unavailable(reason: "FoundationModels not available on this OS")
+        #endif
+    }
+
+    /// Checks live Apple Intelligence support for a polish language on this Mac.
+    /// `.hinglish` and `.hindi` run best-effort whenever the on-device model is available.
+    public func isLanguageSupported(_ language: TextPolishLanguage) -> Bool {
+        let effective = language.resolved()
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            if effective.isBestEffort {
+                if case .available = SystemLanguageModel.default.availability {
+                    return true
+                }
+                return false
+            }
+            return SystemLanguageModel.default.supportsLocale(Locale(identifier: effective.localeIdentifier))
+        }
+        return false
+        #else
+        return false
         #endif
     }
 
@@ -239,7 +286,8 @@ public final class AppleIntelligenceService {
         collections: [ClipboardCollection],
         enabled: Bool,
         extractedContext: String? = nil,
-        customQuestion: String? = nil
+        customQuestion: String? = nil,
+        polishLanguage: TextPolishLanguage = .system
     ) async -> AppleIntelligenceInsight {
         guard !item.isVaultSecret else {
             return AppleIntelligenceInsight(
@@ -260,6 +308,23 @@ public final class AppleIntelligenceService {
 
         let effectiveText = (extractedContext?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? extractedContext! : item.content)
         let snippet = String(effectiveText.prefix(2400))
+
+        if action == .polishIndianEnglish {
+            let result = await polishText(snippet, language: polishLanguage, enabled: enabled)
+            if let reason = result.unavailableReason {
+                return AppleIntelligenceInsight(
+                    action: .polishIndianEnglish,
+                    text: reason,
+                    usedOnDeviceModel: false,
+                    isError: true
+                )
+            }
+            return AppleIntelligenceInsight(
+                action: .polishIndianEnglish,
+                text: result.didChange ? result.polishedText : result.originalText,
+                usedOnDeviceModel: result.usedOnDeviceModel
+            )
+        }
 
         // Fast deterministic classification when requested
         if action == .classify {
@@ -318,6 +383,155 @@ public final class AppleIntelligenceService {
         return fallback(action: action, item: item, collections: collections, snippet: snippet, reason: nil, customQuestion: trimmedQuestion)
     }
 
+    public func polishText(
+        _ text: String,
+        language: TextPolishLanguage = .system,
+        enabled: Bool
+    ) async -> TextPolishResult {
+        let effectiveLanguage = language.resolved()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return TextPolishResult(
+                originalText: text,
+                polishedText: text,
+                usedOnDeviceModel: false,
+                didChange: false
+            )
+        }
+
+        if PrivacyManager.inspect(text).isSensitive {
+            return TextPolishResult(
+                originalText: text,
+                polishedText: text,
+                usedOnDeviceModel: false,
+                didChange: false,
+                unavailableReason: TextPolishSkipReason.sensitive.rawValue
+            )
+        }
+
+        guard enabled else {
+            return TextPolishResult(
+                originalText: text,
+                polishedText: text,
+                usedOnDeviceModel: false,
+                didChange: false,
+                unavailableReason: "Enable Apple Intelligence in Settings → Behavior"
+            )
+        }
+
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *), case .available = SystemLanguageModel.default.availability {
+            let targetLocale = Locale(identifier: effectiveLanguage.localeIdentifier)
+            guard effectiveLanguage.isBestEffort || SystemLanguageModel.default.supportsLocale(targetLocale) else {
+                return TextPolishResult(
+                    originalText: text,
+                    polishedText: text,
+                    usedOnDeviceModel: false,
+                    didChange: false,
+                    unavailableReason: "\(effectiveLanguage.rawValue) is not supported by Apple Intelligence on this Mac"
+                )
+            }
+            let snippet = String(trimmed.prefix(TextPolishPolicy.maximumCharacterCount))
+            let languageGuidance: String = {
+                switch effectiveLanguage {
+                case .system, .indianEnglish:
+                    return """
+                    Write in natural, polite, formal Indian English.
+                    Use British/Indian English spelling (colour, favour, organise, analyse, centre, programme, behaviour, cancelled, travelling, realise, apologise).
+                    Preserve Indian terms (lakh, crore, IST, EOD, UPI, ₹).
+                    """
+                case .usEnglish:
+                    return """
+                    Write in natural, polite, formal US English.
+                    Use American English spelling (color, favor, organize, analyze, center, program, behavior, canceled, traveling, realize, apologize).
+                    """
+                case .ukEnglish:
+                    return """
+                    Write in natural, polite, formal UK British English.
+                    Use British English spelling (colour, favour, organise, analyse, centre, programme, behaviour, cancelled, travelling, realise, apologise).
+                    """
+                case .australianEnglish:
+                    return """
+                    Write in natural, polite, formal Australian English.
+                    Use Australian/British English spelling (colour, favour, organise, analyse, centre, programme, behaviour, cancelled, travelling, realise, apologise).
+                    """
+                case .hinglish:
+                    return """
+                    Write in natural, polite, respectful Hinglish using the Roman (Latin) alphabet only (do not switch to Devanagari script).
+                    Blend Hindi and English smoothly the way educated professionals write, using respectful phrasing (for example "aap", "please", "ji"), correct sentence capitalisation, and clean punctuation. Avoid repeating words.
+                    """
+                case .hindi:
+                    return """
+                    Write in natural, polite, formal Hindi using Devanagari script (use respectful "आप" tone).
+                    Use proper Hindi grammar and punctuation, avoid repeating words (never repeat "कृपया"), and keep proper names, URLs, @mentions, #channels, numbers, and technical terms intact.
+                    """
+                default:
+                    return """
+                    Write in natural, polite, formal \(effectiveLanguage.rawValue) suitable for respectful everyday and workplace communication.
+                    Use accurate grammar, natural honorifics or polite register for \(effectiveLanguage.rawValue), and correct capitalisation and punctuation.
+                    """
+                }
+            }()
+            let instructions = """
+            You are a human editor refining messages for professional and polite communication.
+            \(languageGuidance)
+            Rewrite the text so it is polished, polite, respectful, grammatically accurate, and properly capitalised (sentence starts, "I" in English, proper nouns, and standard acronyms like PR, API, EOD, IST).
+            Make it sound genuinely human-written, never AI-generated:
+            - Keep it natural, concise, and direct.
+            - Do NOT use em-dashes (—), en-dashes (–), or double hyphens (--). Use commas or full stops instead.
+            - Do NOT add emojis, decorative symbols, or bullet points unless they were already in the original text.
+            - Do NOT add robotic filler or clichés (avoid "I hope this message finds you well", "Certainly!", "Kindly be informed", "Please do not hesitate to", "I would be delighted", "delve", "seamless", "leverage").
+            - Preserve exact facts, names, dates, numbers, line breaks, @mentions, #channels, URLs, and inline `code`.
+            Return ONLY the final polished text with no quotes, headings, labels, markdown fences, or explanations.
+            """
+            let prompt = "Rewrite this into polished, polite, formal, human-sounding \(effectiveLanguage.rawValue) with correct capitalisation and punctuation (no dashes, no added emojis):\n\n\(snippet)"
+            do {
+                let session = LanguageModelSession(instructions: instructions)
+                let response = try await session.respond(to: prompt)
+                let cleaned = TextPolishPolicy.sanitizeModelOutput(response.content, original: snippet)
+                guard TextPolishPolicy.isPlausibleRewrite(original: snippet, polished: cleaned) else {
+                    return TextPolishResult(
+                        originalText: text,
+                        polishedText: text,
+                        usedOnDeviceModel: true,
+                        didChange: false
+                    )
+                }
+                let changed = TextPolishPolicy.isMeaningfulChange(original: snippet, polished: cleaned)
+                return TextPolishResult(
+                    originalText: text,
+                    polishedText: changed ? cleaned : text,
+                    usedOnDeviceModel: true,
+                    didChange: changed
+                )
+            } catch {
+                return TextPolishResult(
+                    originalText: text,
+                    polishedText: text,
+                    usedOnDeviceModel: false,
+                    didChange: false,
+                    unavailableReason: "On-device model is busy, please try again"
+                )
+            }
+        }
+        #endif
+
+        let reason: String
+        switch status {
+        case .available:
+            reason = "Apple Intelligence unavailable"
+        case .unavailable(let detail):
+            reason = detail
+        }
+        return TextPolishResult(
+            originalText: text,
+            polishedText: text,
+            usedOnDeviceModel: false,
+            didChange: false,
+            unavailableReason: reason
+        )
+    }
+
     private func buildPrompt(
         action: AppleIntelligenceAction,
         item: ClipboardItem,
@@ -365,6 +579,8 @@ public final class AppleIntelligenceService {
         case .renameSuggestion:
             let names = (item.filePaths ?? []).map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
             return "Suggest a clean, descriptive lowercase-hyphenated filename for: \(names). Reply with ONLY the filename."
+        case .polishIndianEnglish:
+            return "Rewrite this into polished, polite, formal, human-sounding Indian English with correct capitalisation and punctuation (no em-dashes, no double hyphens, no added emojis):\n\n\(snippet)"
         case .rewritePolish:
             return "Rewrite this text so it is clearer and more polished, keeping the exact meaning:\n\n\(snippet)"
         case .fixGrammar:
@@ -454,6 +670,8 @@ public final class AppleIntelligenceService {
             let ext = (item.filePaths?.first).map { URL(fileURLWithPath: $0).pathExtension } ?? ""
             let slug = ClipboardIntelligence.transformCase(base, to: .snakeCase).replacingOccurrences(of: "_", with: "-")
             return AppleIntelligenceInsight(action: action, text: ext.isEmpty ? slug : "\(slug).\(ext)", usedOnDeviceModel: false)
+        case .polishIndianEnglish:
+            return AppleIntelligenceInsight(action: action, text: "Enable Apple Intelligence in System Settings to polish text.", usedOnDeviceModel: false, isError: true)
         case .rewritePolish, .fixGrammar:
             return AppleIntelligenceInsight(action: action, text: item.content.trimmingCharacters(in: .whitespacesAndNewlines), usedOnDeviceModel: false)
         case .suggestPalette:

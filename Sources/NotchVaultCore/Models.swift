@@ -132,6 +132,8 @@ public struct ClipboardItem: Identifiable, Codable, Hashable, Sendable {
     public var tags: [String]?
     public var isEncrypted: Bool?
     public var maskedPreview: String?
+    public var originalContent: String?
+    public var polishedContent: String?
 
     public init(
         id: UUID = UUID(),
@@ -154,7 +156,9 @@ public struct ClipboardItem: Identifiable, Codable, Hashable, Sendable {
         copyCount: Int? = 0,
         tags: [String]? = nil,
         isEncrypted: Bool? = nil,
-        maskedPreview: String? = nil
+        maskedPreview: String? = nil,
+        originalContent: String? = nil,
+        polishedContent: String? = nil
     ) {
         self.id = id
         self.content = content
@@ -178,10 +182,22 @@ public struct ClipboardItem: Identifiable, Codable, Hashable, Sendable {
         self.tags = tags
         self.isEncrypted = isEncrypted
         self.maskedPreview = maskedPreview
+        self.originalContent = originalContent
+        self.polishedContent = polishedContent
     }
 
     public var isVaultSecret: Bool {
         isEncrypted == true
+    }
+
+    public var hasPolishSuggestion: Bool {
+        guard !isVaultSecret, let polishedContent, !polishedContent.isEmpty else { return false }
+        return polishedContent != content
+    }
+
+    public var canRevertPolish: Bool {
+        guard !isVaultSecret, let originalContent, !originalContent.isEmpty else { return false }
+        return originalContent != content
     }
 
     public var allTags: [String] {
@@ -417,10 +433,197 @@ public enum AppearanceMode: String, Codable, CaseIterable, Identifiable, Sendabl
     }
 }
 
+public enum TextPolishLanguage: String, Codable, CaseIterable, Identifiable, Sendable {
+    case system = "System Language"
+
+    // English variants (verified in Apple Intelligence `supportedLanguages`)
+    case indianEnglish = "Indian English"
+    case usEnglish = "US English"
+    case ukEnglish = "UK English"
+    case australianEnglish = "Australian English"
+
+    // Hindi & Hinglish (best-effort on Apple Intelligence; `hi_IN` not yet officially listed)
+    case hinglish = "Hinglish"
+    case hindi = "Hindi"
+
+    // Popular global languages (verified in Apple Intelligence `supportedLanguages`)
+    case spanish = "Spanish"
+    case french = "French"
+    case german = "German"
+    case italian = "Italian"
+    case portuguese = "Portuguese"
+    case dutch = "Dutch"
+    case turkish = "Turkish"
+    case vietnamese = "Vietnamese"
+    case japanese = "Japanese"
+    case korean = "Korean"
+    case chineseSimplified = "Chinese (Simplified)"
+    case chineseTraditional = "Chinese (Traditional)"
+    case danish = "Danish"
+    case norwegian = "Norwegian"
+    case swedish = "Swedish"
+
+    public var id: String { rawValue }
+
+    public static let englishLanguages: [TextPolishLanguage] = [
+        .indianEnglish, .usEnglish, .ukEnglish, .australianEnglish
+    ]
+
+    public static let indianLanguages: [TextPolishLanguage] = [
+        .hinglish, .hindi
+    ]
+
+    public static let globalLanguages: [TextPolishLanguage] = [
+        .spanish, .french, .german, .italian, .portuguese,
+        .dutch, .turkish, .vietnamese, .japanese, .korean,
+        .chineseSimplified, .chineseTraditional,
+        .danish, .norwegian, .swedish
+    ]
+
+    /// All explicit languages users can pick manually (excluding `.system`).
+    public static let selectableLanguages: [TextPolishLanguage] = englishLanguages + indianLanguages + globalLanguages
+
+    /// True for options that run best-effort on Apple Intelligence (not yet in `supportedLanguages`).
+    public var isBestEffort: Bool {
+        self == .hinglish || self == .hindi
+    }
+
+    public var localeIdentifier: String {
+        switch self {
+        case .system: return resolved().localeIdentifier
+        case .indianEnglish: return "en_IN"
+        case .usEnglish: return "en_US"
+        case .ukEnglish: return "en_GB"
+        case .australianEnglish: return "en_AU"
+        case .hinglish: return "en_IN"
+        case .hindi: return "hi_IN"
+        case .spanish: return "es_ES"
+        case .french: return "fr_FR"
+        case .german: return "de_DE"
+        case .italian: return "it_IT"
+        case .portuguese: return "pt_BR"
+        case .dutch: return "nl_NL"
+        case .turkish: return "tr_TR"
+        case .vietnamese: return "vi_VN"
+        case .japanese: return "ja_JP"
+        case .korean: return "ko_KR"
+        case .chineseSimplified: return "zh_CN"
+        case .chineseTraditional: return "zh_TW"
+        case .danish: return "da_DK"
+        case .norwegian: return "nb_NO"
+        case .swedish: return "sv_SE"
+        }
+    }
+
+    public var shortCode: String {
+        switch self {
+        case .system: return resolved().shortCode
+        case .indianEnglish: return "EN-IN"
+        case .usEnglish: return "EN-US"
+        case .ukEnglish: return "EN-GB"
+        case .australianEnglish: return "EN-AU"
+        case .hinglish: return "HI-EN"
+        case .hindi: return "HI"
+        case .spanish: return "ES"
+        case .french: return "FR"
+        case .german: return "DE"
+        case .italian: return "IT"
+        case .portuguese: return "PT"
+        case .dutch: return "NL"
+        case .turkish: return "TR"
+        case .vietnamese: return "VI"
+        case .japanese: return "JA"
+        case .korean: return "KO"
+        case .chineseSimplified: return "ZH-CN"
+        case .chineseTraditional: return "ZH-TW"
+        case .danish: return "DA"
+        case .norwegian: return "NB"
+        case .swedish: return "SV"
+        }
+    }
+
+    /// Detects the best Apple Intelligence-supported language from macOS settings.
+    public static func systemSuggested(
+        preferredLanguageIdentifier: String? = Locale.preferredLanguages.first,
+        locale: Locale = .current
+    ) -> TextPolishLanguage {
+        let normalized = (preferredLanguageIdentifier ?? locale.identifier)
+            .replacingOccurrences(of: "_", with: "-")
+            .lowercased()
+        let parts = normalized.split(separator: "-").map(String.init)
+        let languageCode = parts.first ?? ""
+        let hasHant = parts.contains("hant")
+        let regionFromTag = parts.dropFirst().first { $0.count == 2 }?.uppercased()
+        let region = regionFromTag ?? locale.region?.identifier.uppercased()
+
+        switch languageCode {
+        case "en":
+            switch region {
+            case "US": return .usEnglish
+            case "GB", "UK": return .ukEnglish
+            case "AU": return .australianEnglish
+            default: return .indianEnglish
+            }
+        case "hi": return .hindi
+        case "es": return .spanish
+        case "fr": return .french
+        case "de": return .german
+        case "it": return .italian
+        case "pt": return .portuguese
+        case "nl": return .dutch
+        case "tr": return .turkish
+        case "vi": return .vietnamese
+        case "ja": return .japanese
+        case "ko": return .korean
+        case "zh":
+            if hasHant || region == "TW" || region == "HK" || region == "MO" {
+                return .chineseTraditional
+            }
+            return .chineseSimplified
+        case "da": return .danish
+        case "nb", "nn", "no": return .norwegian
+        case "sv": return .swedish
+        default:
+            return .indianEnglish
+        }
+    }
+
+    /// Resolves `.system` to the concrete Apple Intelligence-supported language.
+    public func resolved(
+        preferredLanguageIdentifier: String? = Locale.preferredLanguages.first,
+        locale: Locale = .current
+    ) -> TextPolishLanguage {
+        if self == .system {
+            return Self.systemSuggested(
+                preferredLanguageIdentifier: preferredLanguageIdentifier,
+                locale: locale
+            )
+        }
+        return self
+    }
+}
+
+public enum TextPolishMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case suggestOnCopy = "Suggest on Copy"
+    case manualOnly = "Manual Only"
+
+    public var id: String { rawValue }
+
+    public var subtitle: String {
+        switch self {
+        case .suggestOnCopy:
+            return "Keeps your original clipboard until you click Use & Copy. Hotkey always works."
+        case .manualOnly:
+            return "Polish only when you press the hotkey or click the Polish action."
+        }
+    }
+}
+
 public enum NotchQuickAction: String, Codable, CaseIterable, Identifiable, Sendable {
     case copy = "Copy"
     case pin = "Pin"
     case smartTitle = "Fix Title"
+    case polish = "Polish"
     case delete = "Delete"
     case moveToVault = "Vault"
     case open = "Open"
@@ -432,6 +635,7 @@ public enum NotchQuickAction: String, Codable, CaseIterable, Identifiable, Senda
         case .copy: return "doc.on.doc"
         case .pin: return "pin"
         case .smartTitle: return "sparkles"
+        case .polish: return "character.bubble"
         case .delete: return "trash"
         case .moveToVault: return "lock.shield"
         case .open: return "arrow.up.right.square"
@@ -443,6 +647,7 @@ public enum NotchQuickAction: String, Codable, CaseIterable, Identifiable, Senda
         case .copy: return "Copy clip"
         case .pin: return "Pin / unpin"
         case .smartTitle: return "AI smart title"
+        case .polish: return "Polite rewrite"
         case .delete: return "Remove clip"
         case .moveToVault: return "Encrypt to Vault"
         case .open: return "Open or reveal"
@@ -579,6 +784,12 @@ public struct ShortcutBinding: Codable, Equatable, Sendable {
         displayString: "⌘⇧Space"
     )
 
+    public static let defaultPolishText = ShortcutBinding(
+        keyCode: 35, // kVK_ANSI_P
+        carbonModifiers: cmdMask | shiftMask,
+        displayString: "⌘⇧P"
+    )
+
     public init(keyCode: UInt32, carbonModifiers: UInt32, displayString: String) {
         self.keyCode = keyCode
         self.carbonModifiers = carbonModifiers
@@ -636,11 +847,15 @@ public struct AppSettings: Codable, Sendable {
     public var hasCompletedOnboarding: Bool
     public var quickPopupShortcutDisplay: String
     public var workspaceShortcutDisplay: String
+    public var polishTextShortcutDisplay: String
     public var quickPopupShortcut: ShortcutBinding
     public var workspaceShortcut: ShortcutBinding
+    public var polishTextShortcut: ShortcutBinding
     public var showLineNumbersInPreview: Bool
     public var wrapCodeInPreview: Bool
     public var enableAppleIntelligence: Bool
+    public var textPolishMode: TextPolishMode
+    public var textPolishLanguage: TextPolishLanguage
     public var autoOrganizeCollections: Bool
     public var appearanceMode: AppearanceMode
     public var notchAppearanceMode: NotchAppearanceMode
@@ -678,11 +893,15 @@ public struct AppSettings: Codable, Sendable {
         hasCompletedOnboarding: Bool = false,
         quickPopupShortcutDisplay: String = "⌘⇧V",
         workspaceShortcutDisplay: String = "⌘⇧Space",
+        polishTextShortcutDisplay: String = "⌘⇧P",
         quickPopupShortcut: ShortcutBinding = .defaultQuickPopup,
         workspaceShortcut: ShortcutBinding = .defaultWorkspace,
+        polishTextShortcut: ShortcutBinding = .defaultPolishText,
         showLineNumbersInPreview: Bool = true,
         wrapCodeInPreview: Bool = true,
         enableAppleIntelligence: Bool = true,
+        textPolishMode: TextPolishMode = .suggestOnCopy,
+        textPolishLanguage: TextPolishLanguage = .system,
         autoOrganizeCollections: Bool = true,
         appearanceMode: AppearanceMode = .system,
         notchAppearanceMode: NotchAppearanceMode = .matchApp,
@@ -713,11 +932,15 @@ public struct AppSettings: Codable, Sendable {
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.quickPopupShortcutDisplay = quickPopupShortcutDisplay
         self.workspaceShortcutDisplay = workspaceShortcutDisplay
+        self.polishTextShortcutDisplay = polishTextShortcutDisplay
         self.quickPopupShortcut = quickPopupShortcut
         self.workspaceShortcut = workspaceShortcut
+        self.polishTextShortcut = polishTextShortcut
         self.showLineNumbersInPreview = showLineNumbersInPreview
         self.wrapCodeInPreview = wrapCodeInPreview
         self.enableAppleIntelligence = enableAppleIntelligence
+        self.textPolishMode = textPolishMode
+        self.textPolishLanguage = textPolishLanguage
         self.autoOrganizeCollections = autoOrganizeCollections
         self.appearanceMode = appearanceMode
         self.notchAppearanceMode = notchAppearanceMode
@@ -757,11 +980,20 @@ public struct AppSettings: Codable, Sendable {
         hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? false
         quickPopupShortcut = try c.decodeIfPresent(ShortcutBinding.self, forKey: .quickPopupShortcut) ?? .defaultQuickPopup
         workspaceShortcut = try c.decodeIfPresent(ShortcutBinding.self, forKey: .workspaceShortcut) ?? .defaultWorkspace
+        polishTextShortcut = try c.decodeIfPresent(ShortcutBinding.self, forKey: .polishTextShortcut) ?? .defaultPolishText
         quickPopupShortcutDisplay = try c.decodeIfPresent(String.self, forKey: .quickPopupShortcutDisplay) ?? quickPopupShortcut.displayString
         workspaceShortcutDisplay = try c.decodeIfPresent(String.self, forKey: .workspaceShortcutDisplay) ?? workspaceShortcut.displayString
+        polishTextShortcutDisplay = try c.decodeIfPresent(String.self, forKey: .polishTextShortcutDisplay) ?? polishTextShortcut.displayString
         showLineNumbersInPreview = try c.decodeIfPresent(Bool.self, forKey: .showLineNumbersInPreview) ?? true
         wrapCodeInPreview = try c.decodeIfPresent(Bool.self, forKey: .wrapCodeInPreview) ?? true
         enableAppleIntelligence = try c.decodeIfPresent(Bool.self, forKey: .enableAppleIntelligence) ?? true
+        textPolishMode = try c.decodeIfPresent(TextPolishMode.self, forKey: .textPolishMode) ?? .suggestOnCopy
+        if let rawLang = try c.decodeIfPresent(String.self, forKey: .textPolishLanguage),
+           let parsedLang = TextPolishLanguage(rawValue: rawLang) {
+            textPolishLanguage = parsedLang
+        } else {
+            textPolishLanguage = .system
+        }
         autoOrganizeCollections = try c.decodeIfPresent(Bool.self, forKey: .autoOrganizeCollections) ?? true
         appearanceMode = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearanceMode) ?? .system
         notchAppearanceMode = try c.decodeIfPresent(NotchAppearanceMode.self, forKey: .notchAppearanceMode) ?? .matchApp

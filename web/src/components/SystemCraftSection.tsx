@@ -235,7 +235,7 @@ export function SystemCraftSection() {
             </div>
           </div>
 
-          {/* 4. 18 On-Device AI Actions */}
+          {/* 4. On-Device AI Actions */}
           <div className="nv-ai-border-dark rounded-[22px] p-6 lg:col-span-5">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -243,7 +243,7 @@ export function SystemCraftSection() {
                   <Sparkles size={17} aria-hidden="true" />
                 </span>
                 <div>
-                  <h3 className="text-sm font-bold text-white">18 On-Device AI Actions</h3>
+                  <h3 className="text-sm font-bold text-white">{AI_ACTIONS.length} On-Device AI Actions</h3>
                   <p className="text-xs text-slate-400">Never runs on Vault items</p>
                 </div>
               </div>
@@ -269,6 +269,8 @@ export function SystemCraftSection() {
         {/* Lifecycle & Resilience Strip */}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2 text-[11.5px] font-medium text-slate-300">
           {[
+            "On-Device Text Polish (⌘⇧P)",
+            "Zero Accessibility Permission",
             "In-App Auto-Updates (SHA-256)",
             "Display Changes & External Monitors",
             "Spaces & Full-Screen Aware",

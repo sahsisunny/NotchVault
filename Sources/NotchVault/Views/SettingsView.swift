@@ -300,8 +300,14 @@ public struct SettingsView: View {
             cardContainer {
                 let quickBinding = store.settings.quickPopupShortcut
                 let workspaceBinding = store.settings.workspaceShortcut
-                let hasCustomShortcuts = quickBinding != .defaultQuickPopup || workspaceBinding != .defaultWorkspace
-                let hasDuplicateShortcut = quickBinding.conflicts(with: workspaceBinding)
+                let polishBinding = store.settings.polishTextShortcut
+                let hasCustomShortcuts = quickBinding != .defaultQuickPopup
+                    || workspaceBinding != .defaultWorkspace
+                    || polishBinding != .defaultPolishText
+                let quickDup = quickBinding.conflicts(with: workspaceBinding) || quickBinding.conflicts(with: polishBinding)
+                let workspaceDup = workspaceBinding.conflicts(with: quickBinding) || workspaceBinding.conflicts(with: polishBinding)
+                let polishDup = polishBinding.conflicts(with: quickBinding) || polishBinding.conflicts(with: workspaceBinding)
+                let hasDuplicateShortcut = quickDup || workspaceDup || polishDup
 
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 11) {
@@ -327,10 +333,11 @@ public struct SettingsView: View {
                                 store.updateSettings {
                                     $0.quickPopupShortcut = .defaultQuickPopup
                                     $0.workspaceShortcut = .defaultWorkspace
+                                    $0.polishTextShortcut = .defaultPolishText
                                 }
                             }
                             .accessibilityLabel("Reset global shortcuts to defaults")
-                            .accessibilityHint("Restores Quick Search to ⌘⇧V and Open Workspace to ⌘⇧Space")
+                            .accessibilityHint("Restores Quick Search to ⌘⇧V, Open Workspace to ⌘⇧Space, and Polish Clipboard to ⌘⇧P")
                         }
                     }
 
@@ -342,7 +349,7 @@ public struct SettingsView: View {
                             iconTint: NotchVaultTheme.blue,
                             target: .quickPopup,
                             binding: quickBinding,
-                            isDuplicate: hasDuplicateShortcut
+                            isDuplicate: quickDup
                         )
                         shortcutRecorderRow(
                             title: "Open Workspace",
@@ -351,11 +358,20 @@ public struct SettingsView: View {
                             iconTint: NotchVaultTheme.indigo,
                             target: .workspace,
                             binding: workspaceBinding,
-                            isDuplicate: hasDuplicateShortcut
+                            isDuplicate: workspaceDup
+                        )
+                        shortcutRecorderRow(
+                            title: "Polish Clipboard",
+                            subtitle: "Rewrite politely in \(store.settings.textPolishLanguage.resolved().rawValue) via Apple Intelligence",
+                            icon: "character.bubble",
+                            iconTint: NotchVaultTheme.violet,
+                            target: .polishText,
+                            binding: polishBinding,
+                            isDuplicate: polishDup
                         )
 
                         if hasDuplicateShortcut {
-                            shortcutDuplicateBanner("Duplicate shortcut — Quick Search and Open Workspace share the same keys")
+                            shortcutDuplicateBanner("Duplicate shortcut — two global actions share the same keys")
                         }
 
                         Divider()
@@ -522,6 +538,8 @@ public struct SettingsView: View {
                             settings.quickPopupShortcut = newBinding
                         case .workspace:
                             settings.workspaceShortcut = newBinding
+                        case .polishText:
+                            settings.polishTextShortcut = newBinding
                         }
                     }
                 }
@@ -1058,6 +1076,133 @@ public struct SettingsView: View {
                     )
                 ) {
                     intelligenceVisual(isOn: store.settings.enableAppleIntelligence)
+                }
+
+                // Text Polish Card (Language + Trigger Mode)
+                cardContainer {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 11) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(NotchVaultTheme.violet.opacity(isLight ? 0.12 : 0.22))
+                                    .frame(width: 34, height: 34)
+                                Image(systemName: "character.bubble.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(NotchVaultTheme.violet)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text("Text Polish")
+                                        .font(.system(size: 14, weight: .bold))
+                                    Text(store.settings.textPolishLanguage.shortCode)
+                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(NotchVaultTheme.violet)
+                                        .padding(.horizontal, 6.5)
+                                        .padding(.vertical, 2)
+                                        .background(NotchVaultTheme.violet.opacity(isLight ? 0.10 : 0.18), in: Capsule())
+                                    Text(store.settings.polishTextShortcutDisplay)
+                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 6.5)
+                                        .padding(.vertical, 2)
+                                        .background(recessedFill, in: Capsule())
+                                }
+                                Text("Rewrites plain text from all apps politely and naturally with proper capitalisation via on-device Apple Intelligence.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                        }
+
+                        let suggestedLang = TextPolishLanguage.systemSuggested()
+                        let isSystemSelected = store.settings.textPolishLanguage == .system
+                        let activeLang = store.settings.textPolishLanguage.resolved()
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2.5) {
+                                HStack(spacing: 6) {
+                                    Text("Communication Language")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                    if isSystemSelected {
+                                        Text("SYSTEM")
+                                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(NotchVaultTheme.violet)
+                                            .padding(.horizontal, 5.5)
+                                            .padding(.vertical, 1.5)
+                                            .background(NotchVaultTheme.violet.opacity(isLight ? 0.11 : 0.20), in: Capsule())
+                                    }
+                                }
+                                Text(
+                                    isSystemSelected
+                                        ? "Suggested from macOS · \(suggestedLang.rawValue) (\(suggestedLang.shortCode)) · On-device"
+                                        : "On-device Apple Intelligence · System suggestion: \(suggestedLang.rawValue)"
+                                )
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 10)
+
+                            PolishLanguageDropdown(
+                                selection: Binding(
+                                    get: { store.settings.textPolishLanguage },
+                                    set: { lang in store.updateSettings { $0.textPolishLanguage = lang } }
+                                ),
+                                suggestedLanguage: suggestedLang,
+                                activeLanguage: activeLang,
+                                isLight: isLight,
+                                cardBorder: cardBorder
+                            )
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9.5)
+                        .background(recessedFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(cardBorder.opacity(0.75), lineWidth: 0.75)
+                        )
+
+                        HStack(spacing: 8) {
+                            ForEach(TextPolishMode.allCases) { mode in
+                                let selected = store.settings.textPolishMode == mode
+                                Button {
+                                    store.updateSettings { $0.textPolishMode = mode }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 2.5) {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundStyle(selected ? NotchVaultTheme.violet : .secondary)
+                                            Text(mode.rawValue)
+                                                .font(.system(size: 12, weight: .semibold))
+                                                .foregroundStyle(.primary)
+                                        }
+                                        Text(mode.subtitle)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 9)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(selected ? NotchVaultTheme.violet.opacity(isLight ? 0.08 : 0.16) : recessedFill)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(selected ? NotchVaultTheme.violet.opacity(0.55) : cardBorder.opacity(0.75), lineWidth: 0.85)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        Text("All apps enabled (including Slack & WhatsApp). Skips code, URLs, short text (< 3 words / 10 chars), excluded apps, and Vault secrets. In Suggest on Copy mode, your clipboard stays untouched until you click Use & Copy.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
@@ -3318,6 +3463,7 @@ public struct SettingsView: View {
         case .copy: return .secondary
         case .pin: return NotchVaultTheme.blue
         case .smartTitle: return NotchVaultTheme.violet
+        case .polish: return NotchVaultTheme.violet
         case .delete: return NotchVaultTheme.coral
         case .moveToVault: return NotchVaultTheme.mint
         case .open: return .secondary
@@ -3611,10 +3757,253 @@ private final class SettingsDropdownTarget: NSObject {
     @objc func select(_ sender: Any?) { handler() }
 }
 
+// MARK: - Custom On-Device Polish Language Dropdown
+private struct PolishLanguageDropdown: View {
+    @Binding var selection: TextPolishLanguage
+    let suggestedLanguage: TextPolishLanguage
+    let activeLanguage: TextPolishLanguage
+    let isLight: Bool
+    let cardBorder: Color
+
+    @State private var isOpen = false
+    @State private var isHovered = false
+    @State private var hoveredOption: TextPolishLanguage?
+
+    private var triggerFill: Color {
+        if isLight {
+            return isOpen || isHovered ? Color.white : Color.white.opacity(0.92)
+        }
+        return isOpen || isHovered ? Color.white.opacity(0.10) : Color.white.opacity(0.065)
+    }
+
+    private var triggerBorder: Color {
+        if isOpen { return NotchVaultTheme.violet.opacity(0.72) }
+        if isHovered { return isLight ? Color.black.opacity(0.18) : Color.white.opacity(0.22) }
+        return cardBorder.opacity(0.95)
+    }
+
+    var body: some View {
+        Button {
+            isOpen.toggle()
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: selection == .system ? "sparkles" : "globe")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(NotchVaultTheme.violet)
+
+                Text(activeLanguage.rawValue)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Text(activeLanguage.shortCode)
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(NotchVaultTheme.violet)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(NotchVaultTheme.violet.opacity(isLight ? 0.10 : 0.18))
+                    )
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 1)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                    .fill(triggerFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                    .strokeBorder(triggerBorder, lineWidth: isOpen ? 1.1 : 0.8)
+            )
+            .shadow(color: Color.black.opacity(isLight ? 0.04 : 0.18), radius: 2, y: 1)
+            .fixedSize(horizontal: true, vertical: false)
+            .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel("Communication language, \(activeLanguage.rawValue)")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Image(systemName: "apple.intelligence")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(NotchVaultTheme.violet)
+                    Text("Apple Intelligence Languages")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(TextPolishLanguage.selectableLanguages.filter { !$0.isBestEffort }.count) + 2 beta")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+
+                Divider().opacity(isLight ? 0.65 : 0.4)
+
+                ScrollView(showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        sectionHeader("Suggested")
+                        dropdownRow(
+                            option: .system,
+                            title: "System · \(suggestedLanguage.rawValue)",
+                            code: suggestedLanguage.shortCode,
+                            supported: AppleIntelligenceService.shared.isLanguageSupported(suggestedLanguage)
+                        )
+
+                        Divider()
+                            .opacity(isLight ? 0.5 : 0.3)
+                            .padding(.vertical, 4)
+                            .padding(.horizontal, 8)
+
+                        sectionHeader("English")
+                        ForEach(TextPolishLanguage.englishLanguages) { lang in
+                            dropdownRow(
+                                option: lang,
+                                title: lang.rawValue,
+                                code: lang.shortCode,
+                                supported: AppleIntelligenceService.shared.isLanguageSupported(lang),
+                                isBestEffort: false
+                            )
+                        }
+
+                        Divider()
+                            .opacity(isLight ? 0.5 : 0.3)
+                            .padding(.vertical, 4)
+                            .padding(.horizontal, 8)
+
+                        sectionHeader("Hindi & Hinglish")
+                        ForEach(TextPolishLanguage.indianLanguages) { lang in
+                            dropdownRow(
+                                option: lang,
+                                title: lang.rawValue,
+                                code: lang.shortCode,
+                                supported: AppleIntelligenceService.shared.isLanguageSupported(lang),
+                                isBestEffort: true
+                            )
+                        }
+
+                        Divider()
+                            .opacity(isLight ? 0.5 : 0.3)
+                            .padding(.vertical, 4)
+                            .padding(.horizontal, 8)
+
+                        sectionHeader("Popular Languages")
+                        ForEach(TextPolishLanguage.globalLanguages) { lang in
+                            dropdownRow(
+                                option: lang,
+                                title: lang.rawValue,
+                                code: lang.shortCode,
+                                supported: AppleIntelligenceService.shared.isLanguageSupported(lang),
+                                isBestEffort: false
+                            )
+                        }
+                    }
+                    .padding(6)
+                }
+                .frame(maxHeight: 330)
+            }
+            .frame(width: 292)
+            .background(isLight ? Color(hex: "#F8FAFC") : Color(hex: "#141924"))
+        }
+    }
+
+    private func sectionHeader(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .tracking(0.4)
+            .padding(.horizontal, 10)
+            .padding(.top, 3)
+            .padding(.bottom, 2)
+    }
+
+    private func dropdownRow(
+        option: TextPolishLanguage,
+        title: String,
+        code: String,
+        supported: Bool,
+        isBestEffort: Bool = false
+    ) -> some View {
+        let isSelected = selection == option
+        let isRowHovered = hoveredOption == option
+
+        return Button {
+            selection = option
+            isOpen = false
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : (supported ? "circle" : "exclamationmark.triangle"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isSelected ? NotchVaultTheme.violet : (supported ? Color.secondary.opacity(0.45) : NotchVaultTheme.amber))
+                    .frame(width: 15)
+
+                Text(title)
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(supported ? .primary : .secondary)
+                    .lineLimit(1)
+
+                if isBestEffort {
+                    Text("Beta")
+                        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(NotchVaultTheme.amber)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(NotchVaultTheme.amber.opacity(isLight ? 0.12 : 0.18))
+                        )
+                }
+
+                Spacer(minLength: 6)
+
+                Text(code)
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(isSelected ? NotchVaultTheme.violet : .secondary)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                isSelected
+                                    ? NotchVaultTheme.violet.opacity(isLight ? 0.12 : 0.22)
+                                    : (isLight ? Color.black.opacity(0.05) : Color.white.opacity(0.07))
+                            )
+                    )
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? NotchVaultTheme.violet.opacity(isLight ? 0.09 : 0.16)
+                            : (isRowHovered ? (isLight ? Color.black.opacity(0.045) : Color.white.opacity(0.07)) : Color.clear)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!supported)
+        .opacity(supported ? 1.0 : 0.55)
+        .onHover { hovering in
+            hoveredOption = hovering ? option : (hoveredOption == option ? nil : hoveredOption)
+        }
+    }
+}
+
 // MARK: - Swift 6–Safe Global Shortcut Recorder Monitor
 private enum ShortcutRecorderTarget: Equatable {
     case quickPopup
     case workspace
+    case polishText
 }
 
 private final class LocalEventMonitorBox: @unchecked Sendable {

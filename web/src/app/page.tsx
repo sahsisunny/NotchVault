@@ -3,11 +3,13 @@ import { VideoShowcaseSection } from "@/components/VideoShowcaseSection";
 import { NotchStudioSection } from "@/components/NotchStudioSection";
 import { VaultSection } from "@/components/VaultSection";
 import { InspectorSection } from "@/components/InspectorSection";
+import { TextPolishSection } from "@/components/TextPolishSection";
 import { ParticleVanishSection } from "@/components/ParticleVanishSection";
 import { WorkspaceSection } from "@/components/WorkspaceSection";
 import { SystemCraftSection } from "@/components/SystemCraftSection";
 import { DownloadSection } from "@/components/DownloadSection";
 import { FaqSection } from "@/components/FaqSection";
+import { ContactSection } from "@/components/ContactSection";
 import { getLatestRelease } from "@/lib/github-release";
 import {
   buildFaqJsonLd,
@@ -56,6 +58,10 @@ export default async function HomePage() {
       </div>
 
       <div className="below-fold-section">
+        <TextPolishSection />
+      </div>
+
+      <div className="below-fold-section">
         <ParticleVanishSection />
       </div>
 
@@ -73,6 +79,10 @@ export default async function HomePage() {
 
       <div className="below-fold-section">
         <FaqSection />
+      </div>
+
+      <div className="below-fold-section">
+        <ContactSection />
       </div>
     </>
   );

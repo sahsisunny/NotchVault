@@ -510,11 +510,13 @@ export function SiteHeader() {
                 { href: "/#motion", label: "Notch FX Studio" },
                 { href: "/#vault", label: "Secrets Vault" },
                 { href: "/#inspector", label: "Type Inspector" },
+                { href: "/#polish", label: "Text Polish" },
                 { href: "/#workspace", label: "Workspace & Popup" },
                 { href: "/security", label: "Security" },
                 { href: "/privacy", label: "Privacy" },
                 { href: "/terms", label: "Terms" },
                 { href: "/changelog", label: "Changelog" },
+                { href: "/#contact", label: "Contact" },
                 { href: "/#download", label: "Download" },
               ].map((item) => (
                 <li key={item.href}>

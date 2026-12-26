@@ -3,6 +3,16 @@
 All notable changes to **NotchVault** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-26
+
+### Added
+- **On-Device Text Polish (`⌘⇧P`)** powered by Apple Intelligence (`FoundationModels`): rewrites plain text from any app (including Slack and WhatsApp) into polite, formal, human-sounding prose with proper capitalisation and punctuation while preserving facts, names, URLs, `@mentions`, `#channels`, and inline code.
+- Deterministic output guardrails in `TextPolishPolicy`: strips unrequested added emojis, replaces unrequested em-dashes (`—`), spaced en-dashes (`–`), and double hyphens (`--`) with commas, handles CJK text without ASCII word breaks, and skips code, URLs, paths, short text (< 3 words / 10 chars), excluded apps, and Vault secrets.
+- **Suggest on Copy** non-destructive Notch banner with live loading spinner, cancel button, **Use & Copy** action (keeps original clipboard untouched until clicked), **Undo** restoration, and row-level **Polish** / **Undo** pills.
+- **Communication Language** custom dropdown in Settings suggesting the macOS system language first, followed by 19 languages verified against `SystemLanguageModel.default.supportsLocale(...)` plus **Hindi** and **Hinglish** marked **Beta** (best-effort).
+- Global `⌘⇧P` shortcut recorder (with 3-way conflict detection), menu bar item, Clip Inspector **Polish** action (with undo tracking), and optional **Polish** Notch quick action — all without requiring Accessibility permissions.
+- Native macOS application main menu bar (App, File, Edit, View, Window, Help) with live-synced Polish Clipboard, Monitoring, Notch Shelf, and Appearance items.
+
 ## [1.0.1] - 2026-12-26
 
 ### Added

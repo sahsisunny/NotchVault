@@ -17,6 +17,42 @@ public struct NotchLiveEvent: Equatable, Sendable {
     }
 }
 
+public struct PolishBannerState: Equatable, Sendable {
+    public enum Mode: Equatable, Sendable {
+        case working
+        case suggestion
+        case applied
+        case noChanges
+        case unavailable(String)
+    }
+
+    public let id: UUID
+    public let itemID: UUID?
+    public let mode: Mode
+    public let originalText: String
+    public let polishedText: String
+    public let sourceApp: String?
+    public let languageCode: String
+
+    public init(
+        id: UUID = UUID(),
+        itemID: UUID? = nil,
+        mode: Mode,
+        originalText: String,
+        polishedText: String,
+        sourceApp: String? = nil,
+        languageCode: String = TextPolishLanguage.indianEnglish.shortCode
+    ) {
+        self.id = id
+        self.itemID = itemID
+        self.mode = mode
+        self.originalText = originalText
+        self.polishedText = polishedText
+        self.sourceApp = sourceApp
+        self.languageCode = languageCode
+    }
+}
+
 @MainActor
 public final class ClipboardStore: ObservableObject {
     @Published public var items: [ClipboardItem] = []
@@ -29,7 +65,9 @@ public final class ClipboardStore: ObservableObject {
     @Published public var lastError: String?
     @Published public var lastCopiedPulse: Bool = false
     @Published public private(set) var categorizingItemIDs: Set<UUID> = []
-    public var onShortcutsChanged: ((ShortcutBinding, ShortcutBinding) -> Void)?
+    @Published public private(set) var polishingItemIDs: Set<UUID> = []
+    @Published public var polishBanner: PolishBannerState?
+    public var onShortcutsChanged: ((ShortcutBinding, ShortcutBinding, ShortcutBinding) -> Void)?
     @Published public var liveNotchEvent: NotchLiveEvent?
     @Published public var recentlyCopiedItemID: UUID?
     @Published public var deletingItemIDs: Set<UUID> = []
@@ -47,6 +85,9 @@ public final class ClipboardStore: ObservableObject {
     private var monitorTimer: Timer?
     private var ignoringNextChange = false
     private var imageCache: [String: NSImage] = [:]
+    private var polishBannerDismissTask: Task<Void, Never>?
+    private var activePolishRequestID: UUID?
+    private var isPolishBannerHovered = false
 
     public init() {
         let loadedSettings = storage.loadSettings()
@@ -677,9 +718,16 @@ public final class ClipboardStore: ObservableObject {
         content: String,
         label: String = "Updated clip",
         suggestedKind: ContentKind? = nil,
-        suggestedLanguage: String? = nil
+        suggestedLanguage: String? = nil,
+        recordOriginalForPolish: Bool = false
     ) {
         guard !item.isVaultSecret, let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        if recordOriginalForPolish, items[idx].content != content {
+            items[idx].originalContent = items[idx].originalContent ?? items[idx].content
+            items[idx].polishedContent = nil
+        } else if items[idx].content != content {
+            items[idx].polishedContent = nil
+        }
         items[idx].content = content
         items[idx].characterCount = content.count
 
@@ -785,6 +833,526 @@ public final class ClipboardStore: ObservableObject {
                     self.storage.saveHistory(self.items)
                 }
             }
+        }
+
+        // 4. Optional non-destructive Indian English polish suggestion (never overwrites clipboard)
+        if settings.enableAppleIntelligence,
+           settings.textPolishMode == .suggestOnCopy,
+           !enriched.isVaultSecret,
+           case .available = AppleIntelligenceService.shared.status,
+           TextPolishPolicy.evaluate(item: enriched, excludedBundleIDs: settings.excludedBundleIDs) == nil {
+            schedulePolishSuggestion(for: enriched)
+        }
+    }
+
+    // MARK: - Indian English Text Polish (On-Device Apple Intelligence)
+    private func schedulePolishSuggestion(for item: ClipboardItem) {
+        let targetID = item.id
+        let originalText = item.content
+        let sourceApp = item.sourceApp
+        let language = settings.textPolishLanguage.resolved()
+        let requestID = UUID()
+        activePolishRequestID = requestID
+        polishingItemIDs.insert(targetID)
+        presentPolishBanner(
+            PolishBannerState(
+                itemID: targetID,
+                mode: .working,
+                originalText: originalText,
+                polishedText: originalText,
+                sourceApp: sourceApp,
+                languageCode: language.shortCode
+            ),
+            autoDismissSeconds: nil
+        )
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.polishingItemIDs.remove(targetID) }
+            let result = await AppleIntelligenceService.shared.polishText(
+                originalText,
+                language: language,
+                enabled: self.settings.enableAppleIntelligence
+            )
+            guard self.activePolishRequestID == requestID,
+                  self.settings.enableAppleIntelligence,
+                  self.settings.textPolishMode == .suggestOnCopy else {
+                return
+            }
+            if let reason = result.unavailableReason {
+                self.presentPolishBanner(
+                    PolishBannerState(
+                        itemID: targetID,
+                        mode: .unavailable(reason),
+                        originalText: originalText,
+                        polishedText: originalText,
+                        sourceApp: sourceApp,
+                        languageCode: language.shortCode
+                    ),
+                    autoDismissSeconds: 4.0
+                )
+                return
+            }
+            guard let idx = self.items.firstIndex(where: { $0.id == targetID }),
+                  !self.items[idx].isVaultSecret,
+                  self.items[idx].content == originalText else {
+                if self.polishBanner?.mode == .working {
+                    self.dismissPolishBanner()
+                }
+                return
+            }
+            guard result.usedOnDeviceModel, result.didChange else {
+                self.presentPolishBanner(
+                    PolishBannerState(
+                        itemID: targetID,
+                        mode: .noChanges,
+                        originalText: originalText,
+                        polishedText: originalText,
+                        sourceApp: sourceApp,
+                        languageCode: language.shortCode
+                    ),
+                    autoDismissSeconds: 2.0
+                )
+                return
+            }
+            self.items[idx].polishedContent = result.polishedText
+            self.storage.saveHistory(self.items)
+            self.presentPolishBanner(
+                PolishBannerState(
+                    itemID: targetID,
+                    mode: .suggestion,
+                    originalText: originalText,
+                    polishedText: result.polishedText,
+                    sourceApp: sourceApp,
+                    languageCode: language.shortCode
+                ),
+                autoDismissSeconds: 10.0
+            )
+        }
+    }
+
+    public func polishCurrentClipboard() {
+        let startChangeCount = pasteboard.changeCount
+        guard let text = pasteboard.string(forType: .string) else {
+            showToast("Copy plain text first to polish")
+            return
+        }
+
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let detected = ClipboardIntelligence.detect(text)
+        let matchingItem = items.first(where: { !$0.isVaultSecret && $0.content == text && $0.kind != .image })
+        let bundleID = matchingItem?.sourceBundleID ?? frontApp?.bundleIdentifier
+        let sourceApp = matchingItem?.sourceApp ?? frontApp?.localizedName
+        let language = settings.textPolishLanguage.resolved()
+
+        if let skip = TextPolishPolicy.evaluate(
+            text: text,
+            kind: matchingItem?.kind ?? detected.kind,
+            sourceBundleID: bundleID,
+            excludedBundleIDs: settings.excludedBundleIDs
+        ) {
+            showToast("Skipped: \(skip.rawValue)")
+            return
+        }
+
+        guard settings.enableAppleIntelligence else {
+            presentPolishBanner(
+                PolishBannerState(
+                    itemID: matchingItem?.id,
+                    mode: .unavailable("Enable Apple Intelligence in Settings → Behavior"),
+                    originalText: text,
+                    polishedText: text,
+                    sourceApp: sourceApp,
+                    languageCode: language.shortCode
+                ),
+                autoDismissSeconds: 4.5
+            )
+            return
+        }
+
+        if case .unavailable(let reason) = AppleIntelligenceService.shared.status {
+            presentPolishBanner(
+                PolishBannerState(
+                    itemID: matchingItem?.id,
+                    mode: .unavailable(reason),
+                    originalText: text,
+                    polishedText: text,
+                    sourceApp: sourceApp,
+                    languageCode: language.shortCode
+                ),
+                autoDismissSeconds: 4.5
+            )
+            return
+        }
+
+        // Reuse background suggestion immediately if it already finished
+        if let item = matchingItem, item.hasPolishSuggestion, let readyText = item.polishedContent {
+            applyPolishedText(
+                itemID: item.id,
+                originalText: text,
+                polishedText: readyText,
+                sourceApp: sourceApp,
+                languageCode: language.shortCode,
+                replacePasteboard: true
+            )
+            return
+        }
+
+        let requestID = UUID()
+        activePolishRequestID = requestID
+        if let id = matchingItem?.id {
+            polishingItemIDs.insert(id)
+        }
+        presentPolishBanner(
+            PolishBannerState(
+                itemID: matchingItem?.id,
+                mode: .working,
+                originalText: text,
+                polishedText: text,
+                sourceApp: sourceApp,
+                languageCode: language.shortCode
+            ),
+            autoDismissSeconds: nil
+        )
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if let id = matchingItem?.id {
+                    self.polishingItemIDs.remove(id)
+                }
+            }
+            let result = await AppleIntelligenceService.shared.polishText(
+                text,
+                language: language,
+                enabled: self.settings.enableAppleIntelligence
+            )
+            guard self.activePolishRequestID == requestID else { return }
+
+            if let reason = result.unavailableReason {
+                self.presentPolishBanner(
+                    PolishBannerState(
+                        itemID: matchingItem?.id,
+                        mode: .unavailable(reason),
+                        originalText: text,
+                        polishedText: text,
+                        sourceApp: sourceApp,
+                        languageCode: language.shortCode
+                    ),
+                    autoDismissSeconds: 4.5
+                )
+                return
+            }
+
+            guard result.didChange else {
+                self.presentPolishBanner(
+                    PolishBannerState(
+                        itemID: matchingItem?.id,
+                        mode: .noChanges,
+                        originalText: text,
+                        polishedText: text,
+                        sourceApp: sourceApp,
+                        languageCode: language.shortCode
+                    ),
+                    autoDismissSeconds: 2.6
+                )
+                return
+            }
+
+            // Never clobber a newer clipboard entry if the user copied something else while waiting
+            let clipboardUnchanged = (self.pasteboard.changeCount == startChangeCount)
+            if clipboardUnchanged {
+                self.applyPolishedText(
+                    itemID: matchingItem?.id,
+                    originalText: text,
+                    polishedText: result.polishedText,
+                    sourceApp: sourceApp,
+                    languageCode: language.shortCode,
+                    replacePasteboard: true
+                )
+            } else {
+                if let id = matchingItem?.id, let idx = self.items.firstIndex(where: { $0.id == id && !$0.isVaultSecret && $0.content == text }) {
+                    self.items[idx].polishedContent = result.polishedText
+                    self.storage.saveHistory(self.items)
+                }
+                self.presentPolishBanner(
+                    PolishBannerState(
+                        itemID: matchingItem?.id,
+                        mode: .suggestion,
+                        originalText: text,
+                        polishedText: result.polishedText,
+                        sourceApp: sourceApp,
+                        languageCode: language.shortCode
+                    ),
+                    autoDismissSeconds: 10.0
+                )
+            }
+        }
+    }
+
+    public func polishItem(_ item: ClipboardItem, replacePasteboard: Bool = true) {
+        guard !item.isVaultSecret else {
+            showToast("Vault secrets are never polished")
+            return
+        }
+        let language = settings.textPolishLanguage.resolved()
+        if let skip = TextPolishPolicy.evaluate(item: item, excludedBundleIDs: settings.excludedBundleIDs) {
+            showToast("Skipped: \(skip.rawValue)")
+            return
+        }
+        if item.hasPolishSuggestion, let readyText = item.polishedContent {
+            applyPolishedText(
+                itemID: item.id,
+                originalText: item.content,
+                polishedText: readyText,
+                sourceApp: item.sourceApp,
+                languageCode: language.shortCode,
+                replacePasteboard: replacePasteboard
+            )
+            return
+        }
+        guard settings.enableAppleIntelligence else {
+            presentPolishBanner(
+                PolishBannerState(
+                    itemID: item.id,
+                    mode: .unavailable("Enable Apple Intelligence in Settings → Behavior"),
+                    originalText: item.content,
+                    polishedText: item.content,
+                    sourceApp: item.sourceApp,
+                    languageCode: language.shortCode
+                ),
+                autoDismissSeconds: 4.5
+            )
+            return
+        }
+        if case .unavailable(let reason) = AppleIntelligenceService.shared.status {
+            presentPolishBanner(
+                PolishBannerState(
+                    itemID: item.id,
+                    mode: .unavailable(reason),
+                    originalText: item.content,
+                    polishedText: item.content,
+                    sourceApp: item.sourceApp,
+                    languageCode: language.shortCode
+                ),
+                autoDismissSeconds: 4.5
+            )
+            return
+        }
+
+        let targetID = item.id
+        let originalText = item.content
+        let sourceApp = item.sourceApp
+        let requestID = UUID()
+        activePolishRequestID = requestID
+        polishingItemIDs.insert(targetID)
+        presentPolishBanner(
+            PolishBannerState(
+                itemID: targetID,
+                mode: .working,
+                originalText: originalText,
+                polishedText: originalText,
+                sourceApp: sourceApp,
+                languageCode: language.shortCode
+            ),
+            autoDismissSeconds: nil
+        )
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.polishingItemIDs.remove(targetID) }
+            let result = await AppleIntelligenceService.shared.polishText(
+                originalText,
+                language: language,
+                enabled: self.settings.enableAppleIntelligence
+            )
+            guard self.activePolishRequestID == requestID else { return }
+            if let reason = result.unavailableReason {
+                self.presentPolishBanner(
+                    PolishBannerState(
+                        itemID: targetID,
+                        mode: .unavailable(reason),
+                        originalText: originalText,
+                        polishedText: originalText,
+                        sourceApp: sourceApp,
+                        languageCode: language.shortCode
+                    ),
+                    autoDismissSeconds: 4.5
+                )
+                return
+            }
+            guard result.didChange else {
+                self.presentPolishBanner(
+                    PolishBannerState(
+                        itemID: targetID,
+                        mode: .noChanges,
+                        originalText: originalText,
+                        polishedText: originalText,
+                        sourceApp: sourceApp,
+                        languageCode: language.shortCode
+                    ),
+                    autoDismissSeconds: 2.6
+                )
+                return
+            }
+            self.applyPolishedText(
+                itemID: targetID,
+                originalText: originalText,
+                polishedText: result.polishedText,
+                sourceApp: sourceApp,
+                languageCode: language.shortCode,
+                replacePasteboard: replacePasteboard
+            )
+        }
+    }
+
+    public func applyPolishSuggestion(from banner: PolishBannerState) {
+        applyPolishedText(
+            itemID: banner.itemID,
+            originalText: banner.originalText,
+            polishedText: banner.polishedText,
+            sourceApp: banner.sourceApp,
+            languageCode: banner.languageCode,
+            replacePasteboard: true
+        )
+    }
+
+    public func applyPolishSuggestion(for item: ClipboardItem) {
+        guard item.hasPolishSuggestion, let readyText = item.polishedContent else { return }
+        applyPolishedText(
+            itemID: item.id,
+            originalText: item.content,
+            polishedText: readyText,
+            sourceApp: item.sourceApp,
+            languageCode: settings.textPolishLanguage.resolved().shortCode,
+            replacePasteboard: true
+        )
+    }
+
+    private func applyPolishedText(
+        itemID: UUID?,
+        originalText: String,
+        polishedText: String,
+        sourceApp: String?,
+        languageCode: String,
+        replacePasteboard: Bool
+    ) {
+        if let itemID, let idx = items.firstIndex(where: { $0.id == itemID && !$0.isVaultSecret }) {
+            if items[idx].originalContent == nil {
+                items[idx].originalContent = originalText
+            }
+            items[idx].content = polishedText
+            items[idx].characterCount = polishedText.count
+            items[idx].polishedContent = nil
+            storage.saveHistory(items)
+        }
+        if replacePasteboard {
+            copyToClipboard(polishedText, label: "Polished (\(languageCode)) · copied")
+            if let itemID {
+                lastActiveClipboardItem = (itemID, lastChangeCount)
+                markRecentlyCopied(itemID)
+            }
+        }
+        presentPolishBanner(
+            PolishBannerState(
+                itemID: itemID,
+                mode: .applied,
+                originalText: originalText,
+                polishedText: polishedText,
+                sourceApp: sourceApp,
+                languageCode: languageCode
+            ),
+            autoDismissSeconds: 7.0
+        )
+    }
+
+    public func undoPolish(for itemID: UUID?, originalText: String) {
+        var resolvedOriginal = originalText
+        if let itemID, let idx = items.firstIndex(where: { $0.id == itemID && !$0.isVaultSecret }) {
+            if let storedOriginal = items[idx].originalContent, !storedOriginal.isEmpty {
+                resolvedOriginal = storedOriginal
+            }
+            items[idx].content = resolvedOriginal
+            items[idx].characterCount = resolvedOriginal.count
+            items[idx].originalContent = nil
+            items[idx].polishedContent = nil
+            storage.saveHistory(items)
+        }
+        copyToClipboard(resolvedOriginal, label: "Restored original text")
+        if let itemID {
+            lastActiveClipboardItem = (itemID, lastChangeCount)
+        }
+        dismissPolishBanner()
+    }
+
+    public func revertPolish(for item: ClipboardItem) {
+        guard item.canRevertPolish, let orig = item.originalContent else { return }
+        undoPolish(for: item.id, originalText: orig)
+    }
+
+    public func dismissPolishBanner() {
+        if polishBanner?.mode == .working {
+            activePolishRequestID = nil
+            if let itemID = polishBanner?.itemID {
+                polishingItemIDs.remove(itemID)
+            }
+        }
+        polishBannerDismissTask?.cancel()
+        polishBannerDismissTask = nil
+        isPolishBannerHovered = false
+        let animate = !settings.reduceMotionOverride && settings.notchCopyAnimationStyle != .none
+        if animate {
+            withAnimation(NotchVaultMotion.notchMorph) {
+                polishBanner = nil
+            }
+        } else {
+            polishBanner = nil
+        }
+    }
+
+    public func setPolishBannerHovered(_ hovering: Bool) {
+        isPolishBannerHovered = hovering
+        if hovering {
+            polishBannerDismissTask?.cancel()
+            polishBannerDismissTask = nil
+        } else if let current = polishBanner {
+            switch current.mode {
+            case .suggestion:
+                schedulePolishBannerDismiss(id: current.id, afterSeconds: 4.5)
+            case .applied:
+                schedulePolishBannerDismiss(id: current.id, afterSeconds: 4.0)
+            case .noChanges:
+                schedulePolishBannerDismiss(id: current.id, afterSeconds: 1.8)
+            case .unavailable:
+                schedulePolishBannerDismiss(id: current.id, afterSeconds: 2.5)
+            case .working:
+                break
+            }
+        }
+    }
+
+    private func presentPolishBanner(_ state: PolishBannerState, autoDismissSeconds: Double?) {
+        polishBannerDismissTask?.cancel()
+        polishBannerDismissTask = nil
+        let animate = !settings.reduceMotionOverride && settings.notchCopyAnimationStyle != .none
+        if animate {
+            withAnimation(NotchVaultMotion.notchMorph) {
+                polishBanner = state
+            }
+        } else {
+            polishBanner = state
+        }
+        if let seconds = autoDismissSeconds, !isPolishBannerHovered {
+            schedulePolishBannerDismiss(id: state.id, afterSeconds: seconds)
+        }
+    }
+
+    private func schedulePolishBannerDismiss(id: UUID, afterSeconds: Double) {
+        polishBannerDismissTask?.cancel()
+        polishBannerDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(afterSeconds * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.polishBanner?.id == id, !self.isPolishBannerHovered else { return }
+            self.dismissPolishBanner()
         }
     }
 
@@ -1303,6 +1871,12 @@ public final class ClipboardStore: ObservableObject {
 
         imageCache.removeAll()
         deletingItemIDs.removeAll()
+        polishingItemIDs.removeAll()
+        activePolishRequestID = nil
+        polishBannerDismissTask?.cancel()
+        polishBannerDismissTask = nil
+        polishBanner = nil
+        isPolishBannerHovered = false
         items.removeAll()
         selectedItemID = nil
         recentlyCopiedItemID = nil
@@ -1328,7 +1902,11 @@ public final class ClipboardStore: ObservableObject {
             LaunchAtLoginManager.shared.setEnabled(false)
         }
 
-        onShortcutsChanged?(freshSettings.quickPopupShortcut, freshSettings.workspaceShortcut)
+        onShortcutsChanged?(
+            freshSettings.quickPopupShortcut,
+            freshSettings.workspaceShortcut,
+            freshSettings.polishTextShortcut
+        )
         refreshStorageUsage()
         showToast("Factory reset complete")
     }
@@ -1377,12 +1955,35 @@ public final class ClipboardStore: ObservableObject {
     public func updateSettings(_ block: (inout AppSettings) -> Void) {
         let oldQuick = settings.quickPopupShortcut
         let oldWorkspace = settings.workspaceShortcut
+        let oldPolish = settings.polishTextShortcut
+        let oldPolishLanguage = settings.textPolishLanguage
         block(&settings)
         settings.quickPopupShortcutDisplay = settings.quickPopupShortcut.displayString
         settings.workspaceShortcutDisplay = settings.workspaceShortcut.displayString
+        settings.polishTextShortcutDisplay = settings.polishTextShortcut.displayString
         storage.saveSettings(settings)
-        if oldQuick != settings.quickPopupShortcut || oldWorkspace != settings.workspaceShortcut {
-            onShortcutsChanged?(settings.quickPopupShortcut, settings.workspaceShortcut)
+        if oldPolishLanguage != settings.textPolishLanguage {
+            activePolishRequestID = nil
+            var clearedAny = false
+            for i in items.indices where items[i].polishedContent != nil {
+                items[i].polishedContent = nil
+                clearedAny = true
+            }
+            if clearedAny {
+                storage.saveHistory(items)
+            }
+            if polishBanner?.mode == .working || polishBanner?.mode == .suggestion {
+                dismissPolishBanner()
+            }
+        }
+        if oldQuick != settings.quickPopupShortcut
+            || oldWorkspace != settings.workspaceShortcut
+            || oldPolish != settings.polishTextShortcut {
+            onShortcutsChanged?(
+                settings.quickPopupShortcut,
+                settings.workspaceShortcut,
+                settings.polishTextShortcut
+            )
         }
     }
 
@@ -1461,7 +2062,7 @@ public final class ClipboardStore: ObservableObject {
     private static func seedDemoItems() -> [ClipboardItem] {
         [
             ClipboardItem(
-                content: "{\n  \"project\": \"NotchVault\",\n  \"version\": \"1.0.1\",\n  \"design\": \"Liquid Glass\",\n  \"features\": [\"notch\", \"vault\", \"files\", \"images\", \"jwt\", \"sql\"],\n  \"localFirst\": true\n}",
+                content: "{\n  \"project\": \"NotchVault\",\n  \"version\": \"1.1.0\",\n  \"design\": \"Liquid Glass\",\n  \"features\": [\"notch\", \"vault\", \"polish\", \"files\", \"images\", \"jwt\", \"sql\"],\n  \"localFirst\": true\n}",
                 kind: .json,
                 language: "json",
                 timestamp: Date().addingTimeInterval(-35),

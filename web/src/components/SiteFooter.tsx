@@ -22,6 +22,7 @@ export async function SiteFooter() {
     { href: "/privacy", label: "Privacy Policy" },
     { href: "/terms", label: "Terms & License" },
     { href: "/changelog", label: "Changelog" },
+    { href: "/#contact", label: "Contact" },
   ];
 
   const projectLinks = [

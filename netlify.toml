@@ -10,6 +10,7 @@
 [build.environment]
   NODE_VERSION = "22"
   NEXT_TELEMETRY_DISABLED = "1"
+  SECRETS_SCAN_OMIT_KEYS = "CONTACT_TO_EMAIL,CONTACT_FROM_EMAIL"
 
 # Zero-config Next.js OpenNext adapter (intentionally unpinned so Netlify auto-updates it)
 [[plugins]]

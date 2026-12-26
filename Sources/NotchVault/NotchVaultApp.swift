@@ -89,6 +89,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var notchHostingView: PassThroughNotchHostingView<NotchPanelView>?
     private var quickPopupPanel: KeyablePanel?
     private var statusItem: NSStatusItem?
+    private var statusMenu: NSMenu?
+    private var fileMainMenu: NSMenu?
+    private var viewMainMenu: NSMenu?
+    private var appearanceMainSubmenu: NSMenu?
+    private var polishMainMenuItem: NSMenuItem?
+    private var monitoringMainMenuItem: NSMenuItem?
+    private var notchMainMenuItem: NSMenuItem?
 
     private var globalClickMonitor: Any?
     private var localClickMonitor: Any?
@@ -97,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var workspaceNotificationObservers: [NSObjectProtocol] = []
     private var titlebarAligner: TitlebarSeparatorAligner?
     private var wakeRefreshTask: Task<Void, Never>?
+    private var workspaceActivationTask: Task<Void, Never>?
     private var lastNotchGeometry: NotchGeometry?
     private var lastQuickPopupOpenDate: Date = .distantPast
 
@@ -112,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.setActivationPolicy(.accessory)
         ProcessInfo.processInfo.disableAutomaticTermination("Keep NotchVault monitoring clipboard in the background")
         ProcessInfo.processInfo.disableSuddenTermination()
+        setupMainMenu()
         setupMenuBar()
         setupNotchPanel()
         setupWorkspaceWindow()
@@ -133,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
+        if !flag || workspaceWindow?.isMiniaturized == true {
             openWorkspace()
         }
         return true
@@ -147,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         UpdateManager.shared.stopBackgroundChecks()
         wakeRefreshTask?.cancel()
         wakeRefreshTask = nil
+        workspaceActivationTask?.cancel()
+        workspaceActivationTask = nil
         titlebarAligner?.invalidate()
         titlebarAligner = nil
         store.stopMonitoring()
@@ -219,11 +230,173 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === workspaceWindow else { return }
+        if NSApp.activationPolicy() != .regular {
+            ensureRegularActivationPolicy()
+            NSApp.activate()
+        }
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        workspaceActivationTask?.cancel()
+        workspaceActivationTask = nil
         sender.orderOut(nil)
         // Return to accessory mode so notch & Quick Search never pull up an app window
         NSApp.setActivationPolicy(.accessory)
         return false
+    }
+
+    // MARK: - Application Main Menu Bar
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // 1. NotchVault (App menu)
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "NotchVault")
+        appMenu.addItem(makeActionItem(title: "About NotchVault", action: #selector(openAboutFromMenu)))
+        appMenu.addItem(makeActionItem(title: "Check for Updates…", action: #selector(checkForUpdatesFromMenu)))
+        appMenu.addItem(.separator())
+        appMenu.addItem(makeActionItem(title: "Settings…", action: #selector(openSettingsFromMenu), keyEquivalent: ","))
+        appMenu.addItem(.separator())
+
+        let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+        let servicesMenu = NSMenu(title: "Services")
+        servicesItem.submenu = servicesMenu
+        appMenu.addItem(servicesItem)
+        NSApp.servicesMenu = servicesMenu
+        appMenu.addItem(.separator())
+
+        let hideItem = NSMenuItem(title: "Hide NotchVault", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(hideItem)
+        let hideOthersItem = NSMenuItem(
+            title: "Hide Others",
+            action: #selector(NSApplication.hideOtherApplications(_:)),
+            keyEquivalent: "h"
+        )
+        hideOthersItem.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthersItem)
+        appMenu.addItem(NSMenuItem(title: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""))
+        appMenu.addItem(.separator())
+        appMenu.addItem(makeActionItem(title: "Quit NotchVault", action: #selector(quitApp), keyEquivalent: "q"))
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // 2. File menu
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.delegate = self
+        fileMenu.addItem(makeActionItem(title: "Open Workspace", action: #selector(openWorkspace)))
+        fileMenu.addItem(makeActionItem(title: "Quick Search", action: #selector(toggleQuickPopup)))
+        let polishItem = makeActionItem(
+            title: "Polish Clipboard (\(store.settings.textPolishLanguage.shortCode))",
+            action: #selector(polishClipboardFromHotkey)
+        )
+        fileMenu.addItem(polishItem)
+        fileMenu.addItem(.separator())
+        let monitoringItem = makeActionItem(
+            title: store.settings.isMonitoringPaused ? "Resume Monitoring" : "Pause Monitoring",
+            action: #selector(toggleMonitoring)
+        )
+        fileMenu.addItem(monitoringItem)
+        fileMenu.addItem(makeActionItem(title: "Auto-Organize Collections", action: #selector(autoOrganizeFromMenu)))
+        fileMenu.addItem(makeActionItem(title: "Export History…", action: #selector(exportHistoryFromMenu)))
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
+
+        // 3. Edit menu (standard responder chain for TextFields/editors)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))
+        let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "Delete", action: #selector(NSText.delete(_:)), keyEquivalent: ""))
+        editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        // 4. View menu
+        let viewMenuItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.delegate = self
+        let notchItem = makeActionItem(title: "Notch Shelf", action: #selector(toggleNotch))
+        notchItem.state = store.settings.showNotchPill ? .on : .off
+        viewMenu.addItem(notchItem)
+
+        let appearanceSubmenu = NSMenu(title: "Appearance")
+        appearanceSubmenu.delegate = self
+        for mode in AppearanceMode.allCases {
+            let modeItem = makeActionItem(title: mode.rawValue, action: #selector(selectAppearanceFromMenu(_:)))
+            modeItem.representedObject = mode.rawValue
+            modeItem.state = store.settings.appearanceMode == mode ? .on : .off
+            appearanceSubmenu.addItem(modeItem)
+        }
+        let appearanceRoot = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
+        appearanceRoot.submenu = appearanceSubmenu
+        viewMenu.addItem(appearanceRoot)
+        viewMenu.addItem(.separator())
+
+        let fullScreenItem = NSMenuItem(
+            title: "Enter Full Screen",
+            action: #selector(NSWindow.toggleFullScreen(_:)),
+            keyEquivalent: "f"
+        )
+        fullScreenItem.keyEquivalentModifierMask = [.command, .control]
+        viewMenu.addItem(fullScreenItem)
+        viewMenuItem.submenu = viewMenu
+        mainMenu.addItem(viewMenuItem)
+
+        // 5. Window menu
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        windowMenu.addItem(NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""))
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(makeActionItem(title: "NotchVault Workspace", action: #selector(openWorkspace)))
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(NSMenuItem(title: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: ""))
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+        NSApp.windowsMenu = windowMenu
+
+        // 6. Help menu
+        let helpMenuItem = NSMenuItem()
+        let helpMenu = NSMenu(title: "Help")
+        helpMenu.addItem(makeActionItem(title: "NotchVault Website", action: #selector(openWebsiteFromMenu)))
+        helpMenu.addItem(makeActionItem(title: "GitHub Repository", action: #selector(openRepoFromMenu)))
+        helpMenu.addItem(makeActionItem(title: "Release Notes", action: #selector(openReleasesFromMenu)))
+        helpMenuItem.submenu = helpMenu
+        mainMenu.addItem(helpMenuItem)
+        NSApp.helpMenu = helpMenu
+
+        NSApp.mainMenu = mainMenu
+        self.fileMainMenu = fileMenu
+        self.viewMainMenu = viewMenu
+        self.appearanceMainSubmenu = appearanceSubmenu
+        self.polishMainMenuItem = polishItem
+        self.monitoringMainMenuItem = monitoringItem
+        self.notchMainMenuItem = notchItem
+    }
+
+    private func makeActionItem(
+        title: String,
+        action: Selector,
+        keyEquivalent: String = "",
+        modifiers: NSEvent.ModifierFlags = [.command]
+    ) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
+        item.target = self
+        if !keyEquivalent.isEmpty {
+            item.keyEquivalentModifierMask = modifiers
+        }
+        return item
     }
 
     // MARK: - Menu Bar
@@ -233,6 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
+        statusMenu = menu
         statusItem?.menu = menu
     }
 
@@ -249,6 +423,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === fileMainMenu {
+            polishMainMenuItem?.title = "Polish Clipboard (\(store.settings.textPolishLanguage.shortCode))"
+            monitoringMainMenuItem?.title = store.settings.isMonitoringPaused ? "Resume Monitoring" : "Pause Monitoring"
+            return
+        }
+        if menu === viewMainMenu {
+            notchMainMenuItem?.state = store.settings.showNotchPill ? .on : .off
+            return
+        }
+        if menu === appearanceMainSubmenu {
+            for item in menu.items {
+                if let raw = item.representedObject as? String, let mode = AppearanceMode(rawValue: raw) {
+                    item.state = store.settings.appearanceMode == mode ? .on : .off
+                }
+            }
+            return
+        }
+        guard menu === statusMenu else { return }
+
         menu.removeAllItems()
         let regularCount = store.items.filter { !$0.isVaultSecret }.count
         let vaultCount = store.items.filter(\.isVaultSecret).count
@@ -280,6 +473,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             modifiers: [.command, .shift]
         )
         menu.addItem(workspaceItem)
+
+        let polishItem = makeMenuItem(
+            title: "Polish Clipboard (\(store.settings.textPolishLanguage.resolved().shortCode))",
+            symbol: "character.bubble",
+            action: #selector(polishClipboardFromHotkey),
+            keyEquivalent: "p",
+            modifiers: [.command, .shift]
+        )
+        menu.addItem(polishItem)
 
         // Recent quick-copy list (top 5 non-vault clips)
         let recent = Array(store.items.filter { !$0.isVaultSecret }.prefix(5))
@@ -492,12 +694,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // MARK: - Global Carbon Hotkeys
     private func setupGlobalShortcuts() {
-        store.onShortcutsChanged = { [weak self] quick, workspace in
-            self?.applyGlobalShortcuts(quickPopup: quick, workspace: workspace)
+        store.onShortcutsChanged = { [weak self] quick, workspace, polish in
+            self?.applyGlobalShortcuts(quickPopup: quick, workspace: workspace, polishText: polish)
         }
         applyGlobalShortcuts(
             quickPopup: store.settings.quickPopupShortcut,
-            workspace: store.settings.workspaceShortcut
+            workspace: store.settings.workspaceShortcut,
+            polishText: store.settings.polishTextShortcut
         )
 
         // Also keep a local monitor for Esc closing the Quick Popup when focused
@@ -511,28 +714,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private func applyGlobalShortcuts(quickPopup: ShortcutBinding, workspace: ShortcutBinding) {
+    private func applyGlobalShortcuts(
+        quickPopup: ShortcutBinding,
+        workspace: ShortcutBinding,
+        polishText: ShortcutBinding
+    ) {
         let result = shortcuts.registerShortcuts(
             quickPopup: quickPopup,
             workspace: workspace,
+            polishText: polishText,
             onQuickPopup: { [weak self] in self?.toggleQuickPopup() },
-            onWorkspace: { [weak self] in self?.openWorkspace() }
+            onWorkspace: { [weak self] in self?.openWorkspace() },
+            onPolishText: { [weak self] in self?.polishClipboardFromHotkey() }
         )
 
-        if !result.quickOK && !result.workspaceOK {
-            if workspace.conflicts(with: quickPopup) {
-                store.reportError("Could not register Quick Search (\(quickPopup.displayString)), and Workspace duplicates it.")
+        var failures: [String] = []
+        if !result.quickOK {
+            failures.append("Quick Search (\(quickPopup.displayString))")
+        }
+        if !result.workspaceOK {
+            failures.append(
+                workspace.conflicts(with: quickPopup)
+                    ? "Workspace (\(workspace.displayString) duplicates Quick Search)"
+                    : "Workspace (\(workspace.displayString))"
+            )
+        }
+        if !result.polishOK {
+            if polishText.conflicts(with: quickPopup) || polishText.conflicts(with: workspace) {
+                failures.append("Polish Clipboard (\(polishText.displayString) duplicates another shortcut)")
             } else {
-                store.reportError("Could not register Quick Search (\(quickPopup.displayString)) or Workspace (\(workspace.displayString)). They may already be in use.")
+                failures.append("Polish Clipboard (\(polishText.displayString))")
             }
-        } else if !result.quickOK {
-            store.reportError("Could not register Quick Search shortcut (\(quickPopup.displayString)). It may already be in use.")
-        } else if !result.workspaceOK {
-            if workspace.conflicts(with: quickPopup) {
-                store.reportError("Workspace shortcut (\(workspace.displayString)) conflicts with Quick Search shortcut.")
-            } else {
-                store.reportError("Could not register Workspace shortcut (\(workspace.displayString)). It may already be in use.")
-            }
+        }
+        if !failures.isEmpty {
+            store.reportError("Could not register shortcut: \(failures.joined(separator: ", ")).")
         }
     }
 
@@ -666,11 +881,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     // MARK: - Actions
+    @discardableResult
+    private func ensureRegularActivationPolicy() -> Bool {
+        let wasAccessory = NSApp.activationPolicy() != .regular
+        if wasAccessory {
+            NSApp.setActivationPolicy(.regular)
+            if let appIcon = NotchVaultAppIcon.nsImage {
+                NSApp.applicationIconImage = appIcon
+            }
+        }
+        return wasAccessory
+    }
+
     @objc func openWorkspace() {
-        NSApp.setActivationPolicy(.regular)
-        workspaceWindow?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        let wasAccessory = ensureRegularActivationPolicy()
+        if let window = workspaceWindow {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+            window.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate()
         titlebarAligner?.scheduleSync()
+
+        // macOS 14+ transitions .accessory -> .regular asynchronously in WindowServer;
+        // re-assert activation once the run loop yields so NotchVault reliably owns the menu bar.
+        workspaceActivationTask?.cancel()
+        if wasAccessory || !NSApp.isActive || !NSRunningApplication.current.ownsMenuBar {
+            workspaceActivationTask = Task { @MainActor [weak self] in
+                for delayMs in [0, 80] {
+                    if delayMs == 0 {
+                        await Task.yield()
+                    } else {
+                        try? await Task.sleep(for: .milliseconds(delayMs))
+                    }
+                    guard !Task.isCancelled,
+                          let self,
+                          let window = self.workspaceWindow,
+                          window.isVisible else { return }
+                    if NSApp.activationPolicy() != .regular {
+                        self.ensureRegularActivationPolicy()
+                    }
+                    if !NSApp.isActive || !NSRunningApplication.current.ownsMenuBar {
+                        NSApp.activate()
+                        window.makeKeyAndOrderFront(nil)
+                    }
+                    self.titlebarAligner?.scheduleSync()
+                }
+            }
+        }
+    }
+
+    @objc func polishClipboardFromHotkey() {
+        store.polishCurrentClipboard()
     }
 
     @objc func toggleQuickPopup() {
@@ -805,6 +1068,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc func toggleNotch() {
         store.updateSettings { $0.showNotchPill.toggle() }
+    }
+
+    @objc func autoOrganizeFromMenu() {
+        store.runAutoOrganizeWithFeedback()
+    }
+
+    @objc func exportHistoryFromMenu() {
+        openWorkspace()
+        store.exportHistory()
+    }
+
+    @objc func openWebsiteFromMenu() {
+        if let url = URL(string: "https://notchvault.sunnysahsi.com") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc func openRepoFromMenu() {
+        if let url = URL(string: "https://github.com/sahsisunny/NotchVault") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc func openReleasesFromMenu() {
+        if let url = URL(string: "https://github.com/sahsisunny/NotchVault/releases") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     @objc func quitApp() {

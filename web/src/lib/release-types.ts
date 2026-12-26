@@ -21,12 +21,11 @@ export interface ReleaseInfo {
 }
 
 export const FALLBACK_NOTES: string[] = [
-  "In-app auto-updater in About and the menu bar backed by GitHub Releases with SHA-256 checksum verification, signature checks, readable What's New notes, and automatic relaunch.",
-  "Dedicated Animations tab in Settings combining Reduce Animation with optional Copy Capture, Notch Opening, and Deletion animations (all defaulting to None, with sounds off by default).",
-  "Full-width Appearance and Keyboard Shortcuts rows with high-contrast individual shortcut keycaps.",
-  "Polished Manage Collections, Snippet Editor, and Diff modals with click-outside-to-dismiss support.",
-  "Fixed a launch crash in GitHub Actions macOS 15 builds caused by SwiftPM executable resource bundle lookup.",
-  "Cleaner Workspace header, Behavior settings, and About page layout.",
+  "On-Device Text Polish (⌘⇧P) powered by Apple Intelligence: rewrites plain text from any app into polite, formal, human-sounding prose with proper capitalisation, zero em-dashes, and zero added emojis.",
+  "Suggest on Copy non-destructive Notch banner with live loading spinner, cancel button, Use & Copy action, Undo restoration, and row-level Polish / Undo pills.",
+  "Custom Communication Language dropdown suggesting your macOS system language first, plus 19 Apple Intelligence-supported languages and Hindi & Hinglish (Beta).",
+  "Global ⌘⇧P shortcut recorder with 3-way conflict detection, Clip Inspector Polish action, and optional Polish Notch quick action — all without Accessibility permissions.",
+  "Native macOS application main menu bar synced live with Text Polish, Monitoring, Notch Shelf, and Appearance settings.",
 ];
 
 export const FALLBACK_RELEASE: ReleaseInfo = {

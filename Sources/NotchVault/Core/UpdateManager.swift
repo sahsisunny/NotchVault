@@ -36,7 +36,7 @@ public final class UpdateManager: ObservableObject {
 
     public var currentVersion: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
-            ?? "1.0.1"
+            ?? "1.1.0"
     }
 
     public var currentBuild: String {

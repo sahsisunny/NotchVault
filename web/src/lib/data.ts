@@ -1,8 +1,11 @@
-export const APP_VERSION = "1.0.1";
+export const APP_VERSION = "1.1.0";
 export const RELEASE_DATE = "2026-12-26";
 export const CREATOR_NAME = "Sunny Sahsi";
 export const CREATOR_URL = "https://sunnysahsi.com";
+export const CONTACT_EMAIL = "sahsisunny@gmail.com";
 export const GITHUB_URL = "https://github.com/sahsisunny";
+export const LINKEDIN_URL = "https://www.linkedin.com/in/sahsisunny/";
+export const TWITTER_URL = "https://www.twitter.com/sahsisunny";
 export const REPO_URL = "https://github.com/sahsisunny/NotchVault";
 export const WALKTHROUGH_YOUTUBE_ID = "yXwc18AH-yo";
 export const WALKTHROUGH_YOUTUBE_URL = `https://www.youtube.com/watch?v=${WALKTHROUGH_YOUTUBE_ID}`;
@@ -69,7 +72,7 @@ export const OPEN_ANIM_STYLES: OpenAnimStyle[] = [
   { id: "snappy", name: "Snappy Crisp", tag: "Taut utility glide" },
 ];
 
-export type QuickActionId = "copy" | "pin" | "smartTitle" | "delete" | "vault" | "open";
+export type QuickActionId = "copy" | "pin" | "smartTitle" | "polish" | "delete" | "vault" | "open";
 
 export interface NotchQuickActionDef {
   id: QuickActionId;
@@ -81,6 +84,7 @@ export const NOTCH_QUICK_ACTIONS: NotchQuickActionDef[] = [
   { id: "copy", label: "Copy", defaultOn: true },
   { id: "pin", label: "Pin", defaultOn: true },
   { id: "smartTitle", label: "Fix Title", defaultOn: false },
+  { id: "polish", label: "Polish", defaultOn: false },
   { id: "vault", label: "Vault", defaultOn: false },
   { id: "open", label: "Open", defaultOn: false },
   { id: "delete", label: "Delete", defaultOn: false },
@@ -213,6 +217,7 @@ export const SOUND_CUES: SoundCueDef[] = [
 ];
 
 export const AI_ACTIONS: { label: string; group: string }[] = [
+  { label: "Polish", group: "Text" },
   { label: "Summarize", group: "Text" },
   { label: "Smart Title", group: "Organize" },
   { label: "Classify", group: "Organize" },
@@ -231,6 +236,95 @@ export const AI_ACTIONS: { label: string; group: string }[] = [
   { label: "Fix Grammar", group: "Text" },
   { label: "Suggest Palette", group: "Color" },
   { label: "Accessibility Check", group: "Color" },
+];
+
+export interface PolishLanguageDef {
+  id: string;
+  name: string;
+  code: string;
+  group: "System" | "English" | "India" | "Popular";
+  beta?: boolean;
+}
+
+export const POLISH_LANGUAGES: PolishLanguageDef[] = [
+  { id: "system", name: "System Language (Auto-Detected)", code: "EN-IN", group: "System" },
+  { id: "en-in", name: "Indian English", code: "EN-IN", group: "English" },
+  { id: "en-us", name: "US English", code: "EN-US", group: "English" },
+  { id: "en-gb", name: "UK English", code: "EN-GB", group: "English" },
+  { id: "en-au", name: "Australian English", code: "EN-AU", group: "English" },
+  { id: "hi-en", name: "Hinglish", code: "HI-EN", group: "India", beta: true },
+  { id: "hi", name: "Hindi", code: "HI", group: "India", beta: true },
+  { id: "es", name: "Spanish", code: "ES", group: "Popular" },
+  { id: "fr", name: "French", code: "FR", group: "Popular" },
+  { id: "de", name: "German", code: "DE", group: "Popular" },
+  { id: "it", name: "Italian", code: "IT", group: "Popular" },
+  { id: "pt", name: "Portuguese", code: "PT", group: "Popular" },
+  { id: "nl", name: "Dutch", code: "NL", group: "Popular" },
+  { id: "tr", name: "Turkish", code: "TR", group: "Popular" },
+  { id: "vi", name: "Vietnamese", code: "VI", group: "Popular" },
+  { id: "ja", name: "Japanese", code: "JA", group: "Popular" },
+  { id: "ko", name: "Korean", code: "KO", group: "Popular" },
+  { id: "zh-cn", name: "Chinese (Simplified)", code: "ZH-CN", group: "Popular" },
+  { id: "zh-tw", name: "Chinese (Traditional)", code: "ZH-TW", group: "Popular" },
+  { id: "da", name: "Danish", code: "DA", group: "Popular" },
+  { id: "nb", name: "Norwegian", code: "NB", group: "Popular" },
+  { id: "sv", name: "Swedish", code: "SV", group: "Popular" },
+];
+
+export interface PolishDemoSample {
+  id: string;
+  label: string;
+  app: string;
+  original: string;
+  outputs: Record<string, string>;
+}
+
+export const POLISH_DEMO_SAMPLES: PolishDemoSample[] = [
+  {
+    id: "slack",
+    label: "Slack",
+    app: "Slack",
+    original: "hi bro pls check the pr before eod and update the color chart",
+    outputs: {
+      system: "Hello, could you please review the PR before EOD and update the colour chart?",
+      "en-in": "Hello, could you please review the PR before EOD and update the colour chart?",
+      "en-us": "Hello, could you please review the PR before EOD and update the color chart?",
+      "en-gb": "Hello, could you please review the PR before EOD and update the colour chart?",
+      "en-au": "Hello, could you please review the PR before EOD and update the colour chart?",
+      "hi-en": "Namaste, please EOD se pehle PR review kar lijiye aur colour chart update kar dijiye.",
+      hi: "नमस्कार, कृपया ईओडी से पहले पीआर की समीक्षा कर लें और कलर चार्ट अपडेट कर दें।",
+    },
+  },
+  {
+    id: "whatsapp",
+    label: "WhatsApp",
+    app: "WhatsApp",
+    original: "i am reachng office in 10 mins pls start the meeting without me",
+    outputs: {
+      system: "I will be reaching the office in 10 minutes. Please start the meeting without me.",
+      "en-in": "I will be reaching the office in 10 minutes. Please start the meeting without me.",
+      "en-us": "I will arrive at the office in 10 minutes. Please start the meeting without me.",
+      "en-gb": "I will arrive at the office in 10 minutes. Please start the meeting without me.",
+      "en-au": "I will arrive at the office in 10 minutes. Please start the meeting without me.",
+      "hi-en": "Main 10 minutes mein office pahunch raha hoon. Please mere bina meeting start kar dijiye.",
+      hi: "मैं 10 मिनट में कार्यालय पहुँच रहा हूँ। कृपया मेरे बिना बैठक शुरू कर दें।",
+    },
+  },
+  {
+    id: "email",
+    label: "Email",
+    app: "Mail",
+    original: "thanks for sending invoice we will organize payment of ₹50,000 by tomorrow",
+    outputs: {
+      system: "Thank you for sending the invoice. We will organise the payment of ₹50,000 by tomorrow.",
+      "en-in": "Thank you for sending the invoice. We will organise the payment of ₹50,000 by tomorrow.",
+      "en-us": "Thank you for sending the invoice. We will organize the payment of ₹50,000 by tomorrow.",
+      "en-gb": "Thank you for sending the invoice. We will organise the payment of ₹50,000 by tomorrow.",
+      "en-au": "Thank you for sending the invoice. We will organise the payment of ₹50,000 by tomorrow.",
+      "hi-en": "Invoice bhejne ke liye shukriya. Hum kal tak ₹50,000 ka payment organise kar denge.",
+      hi: "इनवॉइस भेजने के लिए धन्यवाद। हम कल तक ₹50,000 का भुगतान कर देंगे।",
+    },
+  },
 ];
 
 export interface ProfileDef {
@@ -469,6 +563,10 @@ export const FAQ_ITEMS: FaqItem[] = [
   {
     q: "Is NotchVault free and open source?",
     a: "Yes. Released under the MIT License by Sunny Sahsi. You can inspect every line, run swift test, and package your own signed .app bundle using ./scripts/package-app.sh.",
+  },
+  {
+    q: "How does On-Device Text Polish work?",
+    a: "Copy plain text from Slack, WhatsApp, email, or any app and Apple Intelligence rewrites it politely with proper capitalisation, no em-dashes, and no added emojis. Suggest on Copy leaves your clipboard untouched until you click Use & Copy (with Undo), or press ⌘⇧P anytime. Zero cloud uploads and zero Accessibility permissions required.",
   },
   {
     q: "Does JWT decoding verify the cryptographic signature?",

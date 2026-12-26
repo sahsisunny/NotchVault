@@ -27,21 +27,69 @@ interface GitHubReleaseRaw {
   assets?: GitHubAssetRaw[];
 }
 
+function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/`(.*?)`/g, "$1")
+    .trim();
+}
+
 function parseReleaseNotes(body: string | null | undefined): string[] {
   if (!body) return [];
-  return body
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => /^[-*]\s+/.test(line))
-    .map((line) =>
-      line
-        .replace(/^[-*]\s+/, "")
-        .replace(/\*\*(.*?)\*\*/g, "$1")
-        .replace(/`(.*?)`/g, "$1")
-        .trim()
-    )
-    .filter(Boolean)
-    .slice(0, 14);
+
+  let inCodeBlock = false;
+  const notes: string[] = [];
+  const seen = new Set<string>();
+
+  for (const rawLine of body.split(/\r?\n/)) {
+    const line = rawLine.trim();
+
+    if (line.startsWith("```") || line.startsWith("~~~")) {
+      inCodeBlock = !inCodeBlock;
+      continue;
+    }
+    if (inCodeBlock || !line) continue;
+
+    const lower = line.toLowerCase();
+    if (lower.includes("full changelog:")) break;
+
+    if (line.startsWith("#")) {
+      const heading = line.replace(/^#+\s*/, "").toLowerCase();
+      if (
+        heading.includes("download") ||
+        heading.includes("checksum") ||
+        heading.includes("installation") ||
+        heading.includes("install ")
+      ) {
+        break;
+      }
+      continue;
+    }
+
+    if (!/^[-*]\s+/.test(line)) continue;
+
+    if (
+      lower.includes("sha-256:") ||
+      lower.includes("sha256sums.txt") ||
+      lower.includes("xattr -dr") ||
+      lower.includes("com.apple.quarantine")
+    ) {
+      continue;
+    }
+
+    const cleaned = stripInlineMarkdown(line.replace(/^[-*]\s+/, ""));
+    if (!cleaned) continue;
+
+    const dedupeKey = cleaned.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    notes.push(cleaned);
+    if (notes.length >= 20) break;
+  }
+
+  return notes;
 }
 
 function pickPrimaryAsset(assets: ReleaseAsset[]): ReleaseAsset | null {
@@ -91,48 +139,55 @@ function githubHeaders(): HeadersInit {
 }
 
 /**
- * Fetches the latest published GitHub release for `sahsisunny/NotchVault`.
- * Uses Next.js 16 Cache Components (`'use cache'` + `cacheLife('hours')`) so
- * new releases appear automatically with zero client waterfall and graceful fallback.
+ * Fetches up to 20 published GitHub releases for `/changelog`, homepage, and footer
+ * from a single cached request so all routes stay consistent and stay well under
+ * GitHub's unauthenticated rate limit (max ~20 req/hr).
+ *
+ * Uses a short 3-minute revalidate on success (instead of 1 hour) so new releases
+ * show up promptly, and a shorter 1-minute retry window on transient failures.
  */
-export async function getLatestRelease(): Promise<ReleaseInfo> {
+export async function getAllReleases(): Promise<ReleaseInfo[]> {
   "use cache";
-  cacheLife("hours");
   cacheTag("github-release");
 
   try {
-    const res = await fetch(`${GITHUB_RELEASES_API}/latest`, {
+    const res = await fetch(`${GITHUB_RELEASES_API}?per_page=20`, {
       headers: githubHeaders(),
       signal: AbortSignal.timeout(4000),
     });
-    if (!res.ok) return FALLBACK_RELEASE;
-    const raw = (await res.json()) as GitHubReleaseRaw;
-    if (!raw || raw.draft) return FALLBACK_RELEASE;
-    return normalizeRelease(raw);
+    if (!res.ok) {
+      cacheLife({ stale: 60, revalidate: 60, expire: 360 });
+      return [FALLBACK_RELEASE];
+    }
+    const list = (await res.json()) as GitHubReleaseRaw[];
+    if (!Array.isArray(list) || list.length === 0) {
+      cacheLife({ stale: 60, revalidate: 60, expire: 360 });
+      return [FALLBACK_RELEASE];
+    }
+    const published = list
+      .filter((r) => !r.draft && !r.prerelease)
+      .sort((a, b) => {
+        const ta = a.published_at ? Date.parse(a.published_at) : 0;
+        const tb = b.published_at ? Date.parse(b.published_at) : 0;
+        return tb - ta;
+      });
+    if (published.length === 0) {
+      cacheLife({ stale: 60, revalidate: 60, expire: 360 });
+      return [FALLBACK_RELEASE];
+    }
+    cacheLife({ stale: 60, revalidate: 180, expire: 3600 });
+    return published.map(normalizeRelease);
   } catch {
-    return FALLBACK_RELEASE;
+    cacheLife({ stale: 60, revalidate: 60, expire: 360 });
+    return [FALLBACK_RELEASE];
   }
 }
 
 /**
- * Fetches up to 10 published GitHub releases for `/changelog`.
+ * Returns the latest published GitHub release for `sahsisunny/NotchVault`,
+ * sharing the same cached fetch as `/changelog` so versions never drift.
  */
-export async function getAllReleases(): Promise<ReleaseInfo[]> {
-  "use cache";
-  cacheLife("hours");
-  cacheTag("github-release");
-
-  try {
-    const res = await fetch(`${GITHUB_RELEASES_API}?per_page=10`, {
-      headers: githubHeaders(),
-      signal: AbortSignal.timeout(4000),
-    });
-    if (!res.ok) return [FALLBACK_RELEASE];
-    const list = (await res.json()) as GitHubReleaseRaw[];
-    if (!Array.isArray(list) || list.length === 0) return [FALLBACK_RELEASE];
-    const published = list.filter((r) => !r.draft && !r.prerelease);
-    return published.length > 0 ? published.map(normalizeRelease) : [FALLBACK_RELEASE];
-  } catch {
-    return [FALLBACK_RELEASE];
-  }
+export async function getLatestRelease(): Promise<ReleaseInfo> {
+  const releases = await getAllReleases();
+  return releases[0] ?? FALLBACK_RELEASE;
 }

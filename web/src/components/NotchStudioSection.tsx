@@ -8,6 +8,7 @@ import {
   Copy,
   Eye,
   Lock,
+  MessageSquareText,
   Moon,
   Pin,
   Play,
@@ -116,6 +117,8 @@ export function NotchStudioSection() {
         return <Pin key={id} size={11} className="text-[#2563EB]" aria-hidden="true" />;
       case "smartTitle":
         return <Sparkles key={id} size={11} className="text-[#7C3AED]" aria-hidden="true" />;
+      case "polish":
+        return <MessageSquareText key={id} size={11} className="text-[#7C3AED]" aria-hidden="true" />;
       case "vault":
         return <Lock key={id} size={11} className="text-[#10B981]" aria-hidden="true" />;
       case "open":

@@ -51,7 +51,9 @@ export default function PrivacyPage() {
             <h2 className="text-base font-bold text-slate-900">Zero Telemetry &amp; Cloud Uploads</h2>
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
               No analytics, no crash trackers, no ads, no accounts, and zero clipboard uploads.
-              Optional update checks contact GitHub Releases over HTTPS only and can be turned off in About.
+              On-Device Text Polish runs locally through Apple Intelligence with zero Accessibility
+              permissions. Optional update checks contact GitHub Releases over HTTPS only and can
+              be turned off in About.
             </p>
           </article>
 

@@ -2,7 +2,7 @@
 
 A local-first, native macOS clipboard manager and AES-256-GCM encrypted secrets vault built around the MacBook notch.
 
-**Version:** `1.0.1` · **License:** [MIT](LICENSE) · **Dependencies:** Zero third-party dependencies · **Website:** [notchvault.sunnysahsi.com](https://notchvault.sunnysahsi.com) · **Demos:** [Trailer & Walkthrough](https://notchvault.sunnysahsi.com/#videos) · **Repo:** [github.com/sahsisunny/NotchVault](https://github.com/sahsisunny/NotchVault)
+**Version:** `1.1.0` · **License:** [MIT](LICENSE) · **Dependencies:** Zero third-party dependencies · **Website:** [notchvault.sunnysahsi.com](https://notchvault.sunnysahsi.com) · **Demos:** [Trailer & Walkthrough](https://notchvault.sunnysahsi.com/#videos) · **Repo:** [github.com/sahsisunny/NotchVault](https://github.com/sahsisunny/NotchVault)
 
 ## Highlights
 
@@ -11,6 +11,7 @@ A local-first, native macOS clipboard manager and AES-256-GCM encrypted secrets 
 - **In-App Auto-Updates** — Built-in zero-dependency updater in **About** and the menu bar backed by GitHub Releases with SHA-256 and code signature verification, readable What's New release notes, and automatic relaunch.
 - **Encrypted Secrets Vault** — Automatically detects passwords, API keys, and tokens, encrypts them with **AES-256-GCM** using a 256-bit key stored in macOS Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`), masks previews, supports inline renaming with 40+ brand provider icons, and gates reveal with Touch ID / device authentication.
 - **Type-Aware Inspector** — Dedicated preview cards and quick actions for URLs (including domain copy, tracking removal, query stripping, Markdown, QR code), code & snippets, JSON trees & model generation, JWT decoding (with expiry and unsigned-verification warning), Base64, UUID, Unix timestamps, shell commands, images (with OCR), PDFs, files, colors, and plain text.
+- **On-Device Text Polish (`⌘⇧P`)** — Refines copied plain text from any app (Slack, WhatsApp, email, browser) into polite, formal, human-sounding writing with proper capitalisation via Apple Intelligence (`FoundationModels`). Zero em-dashes, double hyphens, or added emojis. Suggests your macOS system language first with a custom dropdown covering **19 Apple Intelligence–supported languages** plus **Hindi & Hinglish (Beta)**. Runs non-destructively (**Suggest on Copy** pill with **Use & Copy** and **Undo**) or on demand via `⌘⇧P` — no Accessibility permission required, and strictly skips code, URLs, short text, excluded apps, and Vault secrets.
 - **On-Device Intelligence** — Smart local categorization, tagging, and organization across customizable multi-profile collection catalogs with zero cloud uploads or telemetry.
 - **Multi-Select, Pagination & Recovery** — Bulk pin/delete (with optional particle vanish effect), incremental pagination for large/unlimited histories, versioned history storage with automatic migration, and corrupt-file backup recovery.
 - **Customizable Global Shortcuts** — Interactive shortcut recorders with tactile high-contrast keycaps plus duplicate and macOS system-shortcut conflict detection.
@@ -42,8 +43,8 @@ swift build
 To publish a GitHub Release automatically (ad-hoc signed, **no Apple Developer account required**):
 
 ```bash
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
 You can also trigger the `Release` workflow manually from the **Actions** tab on GitHub. It runs tests, builds the release `.app`, packages both `.dmg` and `.zip` plus `SHA256SUMS.txt`, and publishes them to GitHub Releases.
@@ -59,6 +60,7 @@ xattr -dr com.apple.quarantine /Applications/NotchVault.app
 - Clipboard history, collections, settings, and images stay strictly on disk under `~/Library/Application Support/NotchVault`.
 - Vault encryption keys live in macOS Keychain under service `com.notchvault.clipboard.vault` (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
 - Zero analytics, telemetry, ads, or clipboard cloud uploads. Optional update checks contact GitHub Releases over HTTPS only and can be turned off in **About**.
+- Zero Accessibility or input-monitoring permissions required — all global hotkeys (including `⌘⇧P` for Text Polish) use Carbon `RegisterEventHotKey`.
 
 ## Project Structure
 

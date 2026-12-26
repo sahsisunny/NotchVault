@@ -284,12 +284,33 @@ public struct NotchPanelView: View {
         geometry.notchHeight + 44
     }
 
+    private var polishChinWidth: CGFloat {
+        max(geometry.notchWidth + 240, 460)
+    }
+
+    private var polishChinHeight: CGFloat {
+        guard let mode = store.polishBanner?.mode else { return geometry.notchHeight + 50 }
+        switch mode {
+        case .suggestion, .applied:
+            return geometry.notchHeight + 66
+        case .working:
+            return geometry.notchHeight + 50
+        case .noChanges, .unavailable:
+            return geometry.notchHeight + 46
+        }
+    }
+
+    private var isShowingPolishChin: Bool {
+        !isExpanded && store.polishBanner != nil
+    }
+
     private var isShowingCaptureChin: Bool {
-        !isExpanded && store.liveNotchEvent != nil
+        !isExpanded && !isShowingPolishChin && store.liveNotchEvent != nil
     }
 
     private var targetWidth: CGFloat {
         if shellWidthExpanded || (isExpanded && store.isPreviewingNotchSize) { return userExpandedWidth }
+        if isShowingPolishChin { return polishChinWidth }
         if isShowingCaptureChin { return captureChinWidth }
         return collapsedWidth
     }
@@ -301,6 +322,9 @@ public struct NotchPanelView: View {
         if shellWidthExpanded && store.settings.notchOpenAnimationStyle == .curtainReveal {
             // Stage 1 of Curtain Reveal: wide thin horizontal bar tucked along the bezel
             return geometry.notchHeight + 8
+        }
+        if isShowingPolishChin {
+            return polishChinHeight
         }
         if isShowingCaptureChin {
             return captureChinHeight
@@ -316,8 +340,8 @@ public struct NotchPanelView: View {
 
     private var currentShape: NotchShape {
         NotchShape(
-            topShoulderRadius: isExpanded ? 14 : (isShowingCaptureChin ? 11 : (isHovered ? 10 : 9)),
-            bottomCornerRadius: isExpanded ? (isCompactWidth ? 20 : 24) : (isShowingCaptureChin ? 16 : (isHovered ? 14 : 12))
+            topShoulderRadius: isExpanded ? 14 : (isShowingPolishChin ? 12 : (isShowingCaptureChin ? 11 : (isHovered ? 10 : 9))),
+            bottomCornerRadius: isExpanded ? (isCompactWidth ? 20 : 24) : (isShowingPolishChin ? 18 : (isShowingCaptureChin ? 16 : (isHovered ? 14 : 12)))
         )
     }
 
@@ -337,17 +361,17 @@ public struct NotchPanelView: View {
                             store.isNotchExpanded = true
                         }
                     }
-                    .opacity(isExpanded || isShowingCaptureChin ? 0 : 1)
-                    .scaleEffect(isExpanded || isShowingCaptureChin ? 0.92 : 1.0, anchor: .top)
-                    .blur(radius: isExpanded || isShowingCaptureChin ? 3 : 0)
-                    .allowsHitTesting(!isExpanded && !isShowingCaptureChin)
+                    .opacity(isExpanded || isShowingCaptureChin || isShowingPolishChin ? 0 : 1)
+                    .scaleEffect(isExpanded || isShowingCaptureChin || isShowingPolishChin ? 0.92 : 1.0, anchor: .top)
+                    .blur(radius: isExpanded || isShowingCaptureChin || isShowingPolishChin ? 3 : 0)
+                    .allowsHitTesting(!isExpanded && !isShowingCaptureChin && !isShowingPolishChin)
                     .animation(
                         isOpenInstant
                             ? nil
-                            : (isExpanded || isShowingCaptureChin
+                            : (isExpanded || isShowingCaptureChin || isShowingPolishChin
                                 ? .easeOut(duration: 0.14)
                                 : .easeOut(duration: 0.22).delay(0.10)),
-                        value: isExpanded || isShowingCaptureChin
+                        value: isExpanded || isShowingCaptureChin || isShowingPolishChin
                     )
 
                 // Unobstructed capture chin strictly BELOW the physical camera notch
@@ -361,6 +385,16 @@ public struct NotchPanelView: View {
                             withAnimation(openSpring) {
                                 store.isNotchExpanded = true
                             }
+                        }
+                        .transition(isCaptureInstant ? .identity : .opacity.combined(with: .offset(y: -8)))
+                }
+
+                // Actionable Indian English polish banner strictly BELOW the physical camera notch
+                if isShowingPolishChin, let banner = store.polishBanner {
+                    polishChinBanner(banner)
+                        .frame(width: polishChinWidth, height: polishChinHeight, alignment: .bottom)
+                        .onHover { hovering in
+                            store.setPolishBannerHovered(hovering)
                         }
                         .transition(isCaptureInstant ? .identity : .opacity.combined(with: .offset(y: -8)))
                 }
@@ -509,6 +543,7 @@ public struct NotchPanelView: View {
             }
             .animation(hoverSpring, value: isHovered)
             .animation(captureSpring, value: store.liveNotchEvent)
+            .animation(captureSpring, value: store.polishBanner)
             .animation(store.isPreviewingNotchSize ? .easeOut(duration: 0.08) : openSpring, value: store.settings.notchExpandedWidth)
             .animation(store.isPreviewingNotchSize ? .easeOut(duration: 0.08) : openSpring, value: store.settings.notchExpandedHeight)
 
@@ -525,6 +560,7 @@ public struct NotchPanelView: View {
         }
         .onChange(of: isHovered) { _, _ in reportActiveRect() }
         .onChange(of: store.liveNotchEvent) { _, _ in reportActiveRect() }
+        .onChange(of: store.polishBanner) { _, _ in reportActiveRect() }
         .onChange(of: store.settings.notchExpandedWidth) { _, _ in reportActiveRect() }
         .onChange(of: store.settings.notchExpandedHeight) { _, _ in reportActiveRect() }
         .onChange(of: shellWidthExpanded) { _, _ in reportActiveRect() }
@@ -670,7 +706,7 @@ public struct NotchPanelView: View {
         if hovering {
             hoverCloseTask?.cancel()
             hoverCloseTask = nil
-            if store.settings.expandNotchOnHover && !store.isNotchExpanded {
+            if store.settings.expandNotchOnHover && !store.isNotchExpanded && !isShowingPolishChin {
                 hoverOpenTask?.cancel()
                 hoverOpenTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 90_000_000)
@@ -745,6 +781,141 @@ public struct NotchPanelView: View {
             }
             .padding(.horizontal, 24)
             .frame(height: 44)
+        }
+    }
+
+    // MARK: - Actionable Indian English Polish Banner (Non-Destructive Suggestion / Undo)
+    private func polishChinBanner(_ banner: PolishBannerState) -> some View {
+        let isTall: Bool = {
+            switch banner.mode {
+            case .suggestion, .applied: return true
+            default: return false
+            }
+        }()
+        let preview = banner.polishedText
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+
+        return VStack(spacing: 0) {
+            Spacer(minLength: geometry.notchHeight)
+
+            HStack(spacing: 10) {
+                Group {
+                    switch banner.mode {
+                    case .working:
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(NotchVaultTheme.violet)
+                    case .suggestion:
+                        Image(systemName: "character.bubble.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(NotchVaultTheme.violet)
+                    case .applied:
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(NotchVaultTheme.mint)
+                    case .noChanges:
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(NotchVaultTheme.cyan)
+                    case .unavailable:
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(NotchVaultTheme.amber)
+                    }
+                }
+                .frame(width: 22, height: 22)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    switch banner.mode {
+                    case .working:
+                        Text("Polishing (\(banner.languageCode))…")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text("Rewriting politely with Apple Intelligence")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .lineLimit(1)
+                    case .suggestion:
+                        Text("Polish ready · \(banner.languageCode)")
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(NotchVaultTheme.violet.opacity(0.95))
+                            .lineLimit(1)
+                        Text(preview)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.86))
+                            .lineLimit(2)
+                    case .applied:
+                        Text("Polished · \(banner.languageCode) (copied)")
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(NotchVaultTheme.mint)
+                            .lineLimit(1)
+                        Text(preview)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .lineLimit(2)
+                    case .noChanges:
+                        Text("Already looks clean · \(banner.languageCode)")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    case .unavailable(let reason):
+                        Text(reason)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(NotchVaultTheme.amber)
+                            .lineLimit(2)
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                switch banner.mode {
+                case .suggestion:
+                    Button {
+                        store.applyPolishSuggestion(from: banner)
+                    } label: {
+                        Text("Use & Copy")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule(style: .continuous).fill(NotchVaultTheme.violet))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Replace your clipboard with the polished text (original is kept for Undo)")
+                case .applied:
+                    Button {
+                        store.undoPolish(for: banner.itemID, originalText: banner.originalText)
+                    } label: {
+                        Text("Undo")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Restore original copied text")
+                case .working, .noChanges, .unavailable:
+                    EmptyView()
+                }
+
+                Button {
+                    store.dismissPolishBanner()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color.white.opacity(0.10)))
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss polish banner")
+            }
+            .padding(.horizontal, 26)
+            .frame(height: isTall ? 66 : (banner.mode == .working ? 50 : 46))
         }
     }
 
@@ -1001,12 +1172,21 @@ public struct NotchPanelView: View {
 
                 HStack(spacing: 3.5) {
                     let isFixingTitle = fixingTitleItemIDs.contains(item.id)
+                    let isPolishing = store.polishingItemIDs.contains(item.id)
                     let isAutoTagging = store.categorizingItemIDs.contains(item.id)
                     if isFixingTitle {
                         ProgressView()
                             .controlSize(.mini)
                             .tint(NotchVaultTheme.violet)
                         Text("Fixing title…")
+                            .font(.system(size: compactW ? 10 : 10.5, weight: .medium))
+                            .foregroundStyle(NotchVaultTheme.violet)
+                            .lineLimit(1)
+                    } else if isPolishing {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(NotchVaultTheme.violet)
+                        Text("Polishing…")
                             .font(.system(size: compactW ? 10 : 10.5, weight: .medium))
                             .foregroundStyle(NotchVaultTheme.violet)
                             .lineLimit(1)
@@ -1036,7 +1216,7 @@ public struct NotchPanelView: View {
                         .foregroundStyle(secondaryText.opacity(0.85))
                         .lineLimit(1)
                         .fixedSize()
-                    if isAutoTagging && !isFixingTitle {
+                    if isAutoTagging && !isFixingTitle && !isPolishing {
                         ProgressView()
                             .controlSize(.mini)
                             .tint(NotchVaultTheme.violet)
@@ -1054,7 +1234,42 @@ public struct NotchPanelView: View {
                     .foregroundStyle(NotchVaultTheme.mint)
                     .transition(.scale.combined(with: .opacity))
             } else {
-                notchRowActions(for: item)
+                HStack(spacing: 4) {
+                    if item.hasPolishSuggestion {
+                        Button {
+                            store.applyPolishSuggestion(for: item)
+                        } label: {
+                            Text("Polish")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(NotchVaultTheme.violet)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(NotchVaultTheme.violet.opacity(expandedIsLight ? 0.12 : 0.22))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Apply suggested Indian English polish")
+                    } else if item.canRevertPolish && isRowHovered {
+                        Button {
+                            store.revertPolish(for: item)
+                        } label: {
+                            Text("Undo")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(secondaryText)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(expandedIsLight ? Color.black.opacity(0.06) : Color.white.opacity(0.11))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Restore original text before polish")
+                    }
+                    notchRowActions(for: item)
+                }
             }
         }
         .padding(.horizontal, compactW ? 8 : 10)
@@ -1135,6 +1350,9 @@ public struct NotchPanelView: View {
         if action == .moveToVault {
             return item.kind != .image && item.kind != .fileReference
         }
+        if action == .polish {
+            return item.kind == .plainText
+        }
         return true
     }
 
@@ -1193,6 +1411,27 @@ public struct NotchPanelView: View {
             .buttonStyle(.plain)
             .disabled(isFixing)
             .help(isFixing ? "Generating title with Apple Intelligence…" : "Fix title with Apple Intelligence")
+
+        case .polish:
+            let isPolishing = store.polishingItemIDs.contains(item.id)
+            Button {
+                store.polishItem(item)
+            } label: {
+                if isPolishing {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(NotchVaultTheme.violet)
+                        .frame(width: btnW, height: btnH)
+                } else {
+                    Image(systemName: "character.bubble")
+                        .font(.system(size: iconSize, weight: .medium))
+                        .foregroundStyle(NotchVaultTheme.violet)
+                        .frame(width: btnW, height: btnH)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(isPolishing)
+            .help(isPolishing ? "Polishing (\(store.settings.textPolishLanguage.resolved().shortCode))…" : "Polish politely in \(store.settings.textPolishLanguage.resolved().rawValue)")
 
         case .delete:
             Button {

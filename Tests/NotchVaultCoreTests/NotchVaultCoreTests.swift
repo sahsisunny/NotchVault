@@ -833,4 +833,222 @@ final class NotchVaultCoreTests: XCTestCase {
         XCTAssertEqual(ClipboardSourceResolver.symbolName(for: handoffItem), "laptopcomputer.and.iphone")
         XCTAssertNil(ClipboardSourceResolver.symbolName(for: localItem))
     }
+
+    func testTextPolishPolicyEligibilityAndSanitization() {
+        // Allows natural chat messages from any app (Slack, WhatsApp, browser, etc.)
+        let slackItem = ClipboardItem(
+            content: "hi bro can u please check the pr today before eod",
+            kind: .plainText,
+            sourceApp: "Slack",
+            sourceBundleID: "com.tinyspeck.slackmacgap"
+        )
+        XCTAssertNil(TextPolishPolicy.evaluate(item: slackItem, excludedBundleIDs: ["com.1password.1password"]))
+
+        let whatsappItem = ClipboardItem(
+            content: "i am reachng office in 10 mins pls start the meeting",
+            kind: .plainText,
+            sourceApp: "WhatsApp",
+            sourceBundleID: "net.whatsapp.WhatsApp"
+        )
+        XCTAssertNil(TextPolishPolicy.evaluate(item: whatsappItem))
+
+        // Skips Vault secrets & sensitive text
+        let vaultItem = ClipboardItem(
+            content: "encrypted-payload",
+            kind: .plainText,
+            isSensitive: true,
+            isEncrypted: true
+        )
+        XCTAssertEqual(TextPolishPolicy.evaluate(item: vaultItem), .sensitive)
+
+        let secretText = "my api key is sk-1234567890abcdefghijklmnopqrstuv"
+        XCTAssertEqual(TextPolishPolicy.evaluate(text: secretText, kind: .plainText), .sensitive)
+
+        // Skips excluded apps
+        XCTAssertEqual(
+            TextPolishPolicy.evaluate(
+                item: slackItem,
+                excludedBundleIDs: ["com.tinyspeck.slackmacgap"]
+            ),
+            .excludedApp
+        )
+
+        // Skips non-prose kinds (code, url, json, markdown, sql, shell, image, fileReference)
+        for nonProseKind: ContentKind in [.code, .json, .sql, .url, .shell, .markdown, .image, .fileReference, .email, .phone, .uuid, .jwt] {
+            XCTAssertEqual(
+                TextPolishPolicy.evaluate(
+                    text: "This is long enough to otherwise pass length checks.",
+                    kind: nonProseKind
+                ),
+                .nonProse
+            )
+        }
+
+        // Skips bare file paths & reverse-DNS identifiers
+        XCTAssertEqual(
+            TextPolishPolicy.evaluate(text: "/Users/sunny/Documents/notes.txt", kind: .plainText),
+            .nonProse
+        )
+        XCTAssertEqual(
+            TextPolishPolicy.evaluate(text: "com.tinyspeck.slackmacgap", kind: .plainText),
+            .nonProse
+        )
+
+        // Skips empty, too short (< 12 chars or < 3 words), and too long (> 2400 chars)
+        XCTAssertEqual(TextPolishPolicy.evaluate(text: "   \n ", kind: .plainText), .empty)
+        XCTAssertEqual(TextPolishPolicy.evaluate(text: "hi bro", kind: .plainText), .tooShort)
+        XCTAssertEqual(TextPolishPolicy.evaluate(text: "supercalifragilistic", kind: .plainText), .tooShort)
+        let tooLong = String(repeating: "word ", count: 500)
+        XCTAssertEqual(TextPolishPolicy.evaluate(text: tooLong, kind: .plainText), .tooLong)
+
+        // Sanitizes preamble labels, fences, and unrequested wrapper quotes
+        XCTAssertEqual(
+            TextPolishPolicy.sanitizeModelOutput(
+                "Polished: \"Hi, please check the PR today before EOD.\"",
+                original: "hi pls check the pr today before eod"
+            ),
+            "Hi, please check the PR today before EOD."
+        )
+        XCTAssertEqual(
+            TextPolishPolicy.sanitizeModelOutput(
+                "Here is the polished text:\nI'll colour the chart tomorrow.",
+                original: "i will color the chart tommorow"
+            ),
+            "I'll colour the chart tomorrow."
+        )
+        // Keeps quotes when the original text itself was quoted
+        XCTAssertEqual(
+            TextPolishPolicy.sanitizeModelOutput(
+                "\"Please organise the meeting tomorrow.\"",
+                original: "\"pls organize the meting tommorow\""
+            ),
+            "\"Please organise the meeting tomorrow.\""
+        )
+
+        // Strips unrequested emojis while preserving user's own emojis and currency symbols
+        XCTAssertEqual(
+            TextPolishPolicy.sanitizeModelOutput(
+                "Thank you for sharing the update! 😊✨ Please pay ₹5,000 by Friday.",
+                original: "thanks for sharing update please pay ₹5,000 by friday"
+            ),
+            "Thank you for sharing the update! Please pay ₹5,000 by Friday."
+        )
+        XCTAssertEqual(
+            TextPolishPolicy.sanitizeModelOutput(
+                "Thank you for sharing the update! 🙏✨",
+                original: "thanks for sharing update 🙏"
+            ),
+            "Thank you for sharing the update! 🙏"
+        )
+
+        // Replaces unrequested em-dashes, spaced en-dashes, and double hyphens
+        XCTAssertEqual(
+            TextPolishPolicy.sanitizeModelOutput(
+                "Please review the PR — it is urgent -- thanks!",
+                original: "pls review the pr it is urgent thanks"
+            ),
+            "Please review the PR, it is urgent, thanks!"
+        )
+        XCTAssertEqual(
+            TextPolishPolicy.sanitizeModelOutput(
+                "We will meet from 10–11 AM – please confirm.",
+                original: "we will meet from 10–11 am please confirm"
+            ),
+            "We will meet from 10–11 AM – please confirm."
+        )
+        XCTAssertEqual(
+            TextPolishPolicy.sanitizeModelOutput(
+                "The call is scheduled for 10–11 AM – please join on time.",
+                original: "call is at 10 to 11 am please join on time"
+            ),
+            "The call is scheduled for 10–11 AM, please join on time."
+        )
+
+        // Allows short 3-word, 10-char messages
+        XCTAssertNil(TextPolishPolicy.evaluate(text: "pls fix it", kind: .plainText))
+
+        // Meaningful change & plausible rewrite guardrails
+        XCTAssertFalse(TextPolishPolicy.isMeaningfulChange(original: "Hello world.", polished: " Hello world. \n"))
+        XCTAssertTrue(TextPolishPolicy.isMeaningfulChange(original: "pls organise", polished: "Please organise"))
+        XCTAssertTrue(TextPolishPolicy.isPlausibleRewrite(original: "i am coming", polished: "I am coming."))
+        XCTAssertFalse(
+            TextPolishPolicy.isPlausibleRewrite(
+                original: "ok thanks",
+                polished: String(repeating: "This model hallucinated a long explanation. ", count: 10)
+            )
+        )
+    }
+
+    func testTextPolishSettingsAndItemBackwardCompatibility() throws {
+        // Legacy AppSettings JSON without textPolish fields decodes safely with defaults
+        let legacyJSON = """
+        {
+          "historyLimit": 250,
+          "enableAppleIntelligence": true
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        XCTAssertEqual(decoded.textPolishMode, .suggestOnCopy)
+        XCTAssertEqual(decoded.textPolishLanguage, .system)
+        XCTAssertEqual(decoded.polishTextShortcut, .defaultPolishText)
+        XCTAssertEqual(decoded.polishTextShortcut.keyCode, 35)
+        XCTAssertEqual(decoded.polishTextShortcutDisplay, "⌘⇧P")
+        XCTAssertEqual(decoded.historyLimit, 250)
+
+        // System language suggestion & selectable languages (19 officially supported + Hindi & Hinglish beta)
+        XCTAssertTrue(TextPolishLanguage.englishLanguages.contains(.indianEnglish))
+        XCTAssertEqual(TextPolishLanguage.indianLanguages, [.hinglish, .hindi])
+        XCTAssertTrue(TextPolishLanguage.hindi.isBestEffort)
+        XCTAssertTrue(TextPolishLanguage.hinglish.isBestEffort)
+        XCTAssertFalse(TextPolishLanguage.indianEnglish.isBestEffort)
+        XCTAssertTrue(TextPolishLanguage.globalLanguages.contains(.spanish))
+        XCTAssertTrue(TextPolishLanguage.globalLanguages.contains(.japanese))
+        XCTAssertEqual(TextPolishLanguage.selectableLanguages.count, 21)
+        XCTAssertEqual(TextPolishLanguage.systemSuggested(preferredLanguageIdentifier: "en-IN", locale: Locale(identifier: "en_IN")), .indianEnglish)
+        XCTAssertEqual(TextPolishLanguage.systemSuggested(preferredLanguageIdentifier: "en-US", locale: Locale(identifier: "en_US")), .usEnglish)
+        XCTAssertEqual(TextPolishLanguage.systemSuggested(preferredLanguageIdentifier: "en-GB", locale: Locale(identifier: "en_GB")), .ukEnglish)
+        XCTAssertEqual(TextPolishLanguage.systemSuggested(preferredLanguageIdentifier: "en-AU", locale: Locale(identifier: "en_AU")), .australianEnglish)
+        XCTAssertEqual(TextPolishLanguage.systemSuggested(preferredLanguageIdentifier: "es-419", locale: Locale(identifier: "es_419")), .spanish)
+        XCTAssertEqual(TextPolishLanguage.systemSuggested(preferredLanguageIdentifier: "fr-CA", locale: Locale(identifier: "fr_CA")), .french)
+        XCTAssertEqual(TextPolishLanguage.systemSuggested(preferredLanguageIdentifier: "zh-Hant-HK", locale: Locale(identifier: "zh_HK")), .chineseTraditional)
+        XCTAssertEqual(TextPolishLanguage.systemSuggested(preferredLanguageIdentifier: "zh-CN", locale: Locale(identifier: "zh_CN")), .chineseSimplified)
+        XCTAssertEqual(TextPolishLanguage.systemSuggested(preferredLanguageIdentifier: "hi-IN", locale: Locale(identifier: "hi_IN")), .hindi)
+        XCTAssertEqual(TextPolishLanguage.systemSuggested(preferredLanguageIdentifier: "ru-RU", locale: Locale(identifier: "ru_RU")), .indianEnglish)
+        XCTAssertEqual(TextPolishLanguage.system.resolved(preferredLanguageIdentifier: "en-US", locale: Locale(identifier: "en_US")), .usEnglish)
+
+        // Unknown legacy language string safely falls back to `.system`
+        let removedLangJSON = """
+        { "textPolishLanguage": "Klingon" }
+        """.data(using: .utf8)!
+        let fallbackDecoded = try JSONDecoder().decode(AppSettings.self, from: removedLangJSON)
+        XCTAssertEqual(fallbackDecoded.textPolishLanguage, .system)
+
+        // Valid languages (including Hinglish and Hindi) round-trip cleanly
+        var custom = decoded
+        custom.textPolishLanguage = .hinglish
+        let redecoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(custom))
+        XCTAssertEqual(redecoded.textPolishLanguage, .hinglish)
+        custom.textPolishLanguage = .hindi
+        let redecodedHindi = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(custom))
+        XCTAssertEqual(redecodedHindi.textPolishLanguage, .hindi)
+
+        // CJK text without ASCII spaces is eligible for polishing
+        XCTAssertNil(TextPolishPolicy.evaluate(text: "明日の会議を確認してください", kind: .plainText))
+
+        // Polish quick action exists and defaults remain unchanged
+        XCTAssertTrue(NotchQuickAction.allCases.contains(.polish))
+        XCTAssertEqual(NotchQuickAction.defaults, [.copy, .pin])
+
+        // ClipboardItem suggestion & revert helpers
+        var item = ClipboardItem(content: "i am reachng late", kind: .plainText)
+        XCTAssertFalse(item.hasPolishSuggestion)
+        XCTAssertFalse(item.canRevertPolish)
+        item.polishedContent = "I am reaching late."
+        XCTAssertTrue(item.hasPolishSuggestion)
+        item.originalContent = "i am reachng late"
+        item.content = "I am reaching late."
+        item.polishedContent = nil
+        XCTAssertFalse(item.hasPolishSuggestion)
+        XCTAssertTrue(item.canRevertPolish)
+    }
 }

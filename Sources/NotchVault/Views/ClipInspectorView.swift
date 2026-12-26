@@ -2103,47 +2103,49 @@ public struct ClipInspectorView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                HStack(spacing: 8) {
-                    ForEach(actions) { action in
-                        let isThisRunning = isRunningCurrentItem && runningAIAction == action
-                        Button {
-                            runAI(action)
-                        } label: {
-                            HStack(spacing: 5) {
-                                if isThisRunning {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                        .tint(NotchVaultTheme.violet)
-                                } else {
-                                    Image(systemName: action.systemImage)
-                                        .font(.system(size: 11.5))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(actions) { action in
+                            let isThisRunning = isRunningCurrentItem && runningAIAction == action
+                            Button {
+                                runAI(action)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if isThisRunning {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                            .tint(NotchVaultTheme.violet)
+                                    } else {
+                                        Image(systemName: action.systemImage)
+                                            .font(.system(size: 11.5))
+                                    }
+                                    Text(action == .polishIndianEnglish ? "Polish (\(store.settings.textPolishLanguage.resolved().shortCode))" : action.rawValue)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .lineLimit(1)
                                 }
-                                Text(action.rawValue)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .lineLimit(1)
+                                .foregroundStyle(isThisRunning ? NotchVaultTheme.violet : .primary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6.5)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(isThisRunning ? NotchVaultTheme.violet.opacity(isLight ? 0.11 : 0.20) : cardBackground)
+                                )
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(
+                                            isThisRunning
+                                                ? AnyShapeStyle(aiGradient.opacity(0.8))
+                                                : AnyShapeStyle(cardBorder),
+                                            lineWidth: isThisRunning ? 1.1 : 0.7
+                                        )
+                                )
+                                .opacity(isRunningCurrentItem && !isThisRunning ? 0.55 : 1.0)
                             }
-                            .foregroundStyle(isThisRunning ? NotchVaultTheme.violet : .primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6.5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(isThisRunning ? NotchVaultTheme.violet.opacity(isLight ? 0.11 : 0.20) : cardBackground)
-                            )
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder(
-                                        isThisRunning
-                                            ? AnyShapeStyle(aiGradient.opacity(0.8))
-                                            : AnyShapeStyle(cardBorder),
-                                        lineWidth: isThisRunning ? 1.1 : 0.7
-                                    )
-                            )
-                            .opacity(isRunningCurrentItem && !isThisRunning ? 0.55 : 1.0)
+                            .buttonStyle(.plain)
+                            .disabled(isRunningCurrentItem)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(isRunningCurrentItem)
                     }
-                    Spacer(minLength: 0)
+                    .padding(.vertical, 1)
                 }
 
                 // Inline "Ask AI" prompt bar grounded on the current clip
@@ -2186,7 +2188,8 @@ public struct ClipInspectorView: View {
                                 content: cleanText,
                                 label: "Applied \(insight.action.rawValue)",
                                 suggestedKind: isSwiftModel ? .code : nil,
-                                suggestedLanguage: isSwiftModel ? (isTSModel ? "typescript" : "swift") : nil
+                                suggestedLanguage: isSwiftModel ? (isTSModel ? "typescript" : "swift") : nil,
+                                recordOriginalForPolish: insight.action == .polishIndianEnglish
                             )
                             validationMessage = nil
                             withAnimation(reduceMotion ? nil : NotchVaultMotion.crisp) {
@@ -2447,7 +2450,8 @@ public struct ClipInspectorView: View {
                 collections: store.visibleCollections,
                 enabled: store.settings.enableAppleIntelligence,
                 extractedContext: context,
-                customQuestion: question
+                customQuestion: question,
+                polishLanguage: store.settings.textPolishLanguage
             )
             await MainActor.run {
                 guard aiRequestToken == token else { return }
@@ -2575,7 +2579,7 @@ private struct AppleIntelligenceResponseCard: View {
     }
 
     private var showApplyButton: Bool {
-        guard item.kind != .image && item.kind != .fileReference else { return false }
+        guard !insight.isError, item.kind != .image && item.kind != .fileReference else { return false }
         if insight.action == .askAI {
             return hasCodeBlock
         }
@@ -2602,20 +2606,22 @@ private struct AppleIntelligenceResponseCard: View {
                     .foregroundStyle(.primary)
 
                 HStack(spacing: 4) {
-                    Image(systemName: insight.usedOnDeviceModel ? "apple.intelligence" : "cpu")
+                    Image(systemName: insight.isError ? "exclamationmark.triangle.fill" : (insight.usedOnDeviceModel ? "apple.intelligence" : "cpu"))
                         .font(.system(size: 9.5, weight: .semibold))
-                    Text(insight.usedOnDeviceModel ? "On-Device Model" : "Local Rule")
+                    Text(insight.isError ? "Unavailable" : (insight.usedOnDeviceModel ? "On-Device Model" : "Local Rule"))
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .foregroundStyle(insight.usedOnDeviceModel ? NotchVaultTheme.violet : .secondary)
+                .foregroundStyle(insight.isError ? NotchVaultTheme.amber : (insight.usedOnDeviceModel ? NotchVaultTheme.violet : .secondary))
                 .padding(.horizontal, 7.5)
                 .padding(.vertical, 2.5)
                 .background(
                     Capsule(style: .continuous)
                         .fill(
-                            insight.usedOnDeviceModel
-                                ? NotchVaultTheme.violet.opacity(isLight ? 0.10 : 0.18)
-                                : Color.primary.opacity(isLight ? 0.055 : 0.09)
+                            insight.isError
+                                ? NotchVaultTheme.amber.opacity(isLight ? 0.12 : 0.20)
+                                : (insight.usedOnDeviceModel
+                                    ? NotchVaultTheme.violet.opacity(isLight ? 0.10 : 0.18)
+                                    : Color.primary.opacity(isLight ? 0.055 : 0.09))
                         )
                 )
 

@@ -12,6 +12,7 @@ public final class GlobalShortcutManager {
     private static var sharedInstance: GlobalShortcutManager?
     private static let quickPopupHotKeyID: UInt32 = 1
     private static let workspaceHotKeyID: UInt32 = 2
+    private static let polishTextHotKeyID: UInt32 = 3
 
     public init() {
         Self.sharedInstance = self
@@ -99,9 +100,11 @@ public final class GlobalShortcutManager {
     public func registerShortcuts(
         quickPopup: ShortcutBinding,
         workspace: ShortcutBinding,
+        polishText: ShortcutBinding,
         onQuickPopup: @escaping () -> Void,
-        onWorkspace: @escaping () -> Void
-    ) -> (quickOK: Bool, workspaceOK: Bool) {
+        onWorkspace: @escaping () -> Void,
+        onPolishText: @escaping () -> Void
+    ) -> (quickOK: Bool, workspaceOK: Bool, polishOK: Bool) {
         unregisterHotKeys()
         Self.sharedInstance = self
         if eventHandlerRef == nil {
@@ -115,17 +118,30 @@ public final class GlobalShortcutManager {
             action: onQuickPopup
         )
 
+        let workspaceOK: Bool
         if workspace.conflicts(with: quickPopup) {
-            return (quickOK: quickOK, workspaceOK: false)
+            workspaceOK = false
+        } else {
+            workspaceOK = register(
+                id: Self.workspaceHotKeyID,
+                keyCode: workspace.keyCode,
+                modifiers: workspace.carbonModifiers,
+                action: onWorkspace
+            )
         }
 
-        let workspaceOK = register(
-            id: Self.workspaceHotKeyID,
-            keyCode: workspace.keyCode,
-            modifiers: workspace.carbonModifiers,
-            action: onWorkspace
-        )
+        let polishOK: Bool
+        if polishText.conflicts(with: quickPopup) || polishText.conflicts(with: workspace) {
+            polishOK = false
+        } else {
+            polishOK = register(
+                id: Self.polishTextHotKeyID,
+                keyCode: polishText.keyCode,
+                modifiers: polishText.carbonModifiers,
+                action: onPolishText
+            )
+        }
 
-        return (quickOK: quickOK, workspaceOK: workspaceOK)
+        return (quickOK: quickOK, workspaceOK: workspaceOK, polishOK: polishOK)
     }
 }
