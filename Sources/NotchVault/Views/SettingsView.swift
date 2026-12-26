@@ -730,39 +730,34 @@ public struct SettingsView: View {
         let tokens = shortcutKeyTokens(display)
         return HStack(spacing: 4.5) {
             ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
-                Text(token)
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(isLight ? Color(hex: "#0F172A") : Color.white)
-                    .lineLimit(1)
-                    .padding(.horizontal, token.count > 1 ? 9 : 7)
-                    .frame(minWidth: 26, minHeight: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: isLight
-                                        ? [Color.white, Color(hex: "#F1F5F9")]
-                                        : [Color(hex: "#2D374B"), Color(hex: "#1F2737")],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .strokeBorder(
-                                borderOverride ?? (isLight ? Color(hex: "#94A3B8").opacity(0.65) : Color.white.opacity(0.30)),
-                                lineWidth: 0.9
-                            )
-                    )
-                    .shadow(
-                        color: isLight ? Color.black.opacity(0.08) : Color.black.opacity(0.45),
-                        radius: 1.5,
-                        x: 0,
-                        y: 1.5
-                    )
+                shortcutKeycapToken(token, borderOverride: borderOverride)
             }
         }
+    }
+
+    private func shortcutKeycapToken(_ token: String, borderOverride: Color?) -> some View {
+        let fg: Color = isLight ? Color(hex: "#0F172A") : Color.white
+        let gradientColors: [Color] = isLight
+            ? [Color.white, Color(hex: "#F1F5F9")]
+            : [Color(hex: "#2D374B"), Color(hex: "#1F2737")]
+        let defaultBorder: Color = isLight
+            ? Color(hex: "#94A3B8").opacity(0.65)
+            : Color.white.opacity(0.30)
+        let strokeColor: Color = borderOverride ?? defaultBorder
+        let shadowColor: Color = isLight ? Color.black.opacity(0.08) : Color.black.opacity(0.45)
+        let shape = RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+        let fillGradient = LinearGradient(colors: gradientColors, startPoint: .top, endPoint: .bottom)
+        let horizontalPadding: CGFloat = token.count > 1 ? 9 : 7
+
+        return Text(token)
+            .font(.system(size: 12, weight: .bold, design: .rounded))
+            .foregroundStyle(fg)
+            .lineLimit(1)
+            .padding(.horizontal, horizontalPadding)
+            .frame(minWidth: 26, minHeight: 26)
+            .background(shape.fill(fillGradient))
+            .overlay(shape.strokeBorder(strokeColor, lineWidth: 0.9))
+            .shadow(color: shadowColor, radius: 1.5, x: 0, y: 1.5)
     }
 
     // MARK: - 2. Notch Tab (Dimensions · Theme · Quick Actions as Separate Cards)
