@@ -21,7 +21,7 @@ concurrency:
 jobs:
   build-and-release:
     name: Build, Package DMG & Publish Release
-    runs-on: macos-15
+    runs-on: macos-26
 
     steps:
       - name: Checkout repository
@@ -79,6 +79,16 @@ jobs:
         run: |
           chmod +x scripts/package-app.sh
           ./scripts/package-app.sh
+
+      - name: Verify FoundationModels weak-linking & macOS 14 minimum
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="dist/NotchVault.app/Contents/MacOS/NotchVault"
+          echo "==> Checking FoundationModels linkage..."
+          otool -L "${BIN}" | grep "FoundationModels.framework.*weak"
+          echo "==> Checking minimum macOS deployment target..."
+          otool -l "${BIN}" | grep -A 4 "LC_BUILD_VERSION" | grep "minos 14.0"
 
       - name: Create verified DMG, ZIP & SHA-256 checksums
         id: artifacts

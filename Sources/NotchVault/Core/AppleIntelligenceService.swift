@@ -170,7 +170,7 @@ public final class AppleIntelligenceService {
         }
         return .unavailable(reason: "Requires macOS 26+ with Apple Intelligence")
         #else
-        return .unavailable(reason: "FoundationModels not available on this OS")
+        return .unavailable(reason: "This build was compiled without FoundationModels (requires macOS 26+ SDK)")
         #endif
     }
 
