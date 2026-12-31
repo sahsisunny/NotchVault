@@ -54,7 +54,7 @@ export default async function HomePage() {
       </div>
 
       <div className="below-fold-section">
-        <InspectorSection />
+        <InspectorSection version={release.version} />
       </div>
 
       <div className="below-fold-section">

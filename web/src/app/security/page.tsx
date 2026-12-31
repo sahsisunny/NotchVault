@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, KeyRound, Lock, ShieldCheck, AlertTriangle } from "lucide-react";
 import { CREATOR_URL, REPO_URL } from "@/lib/data";
+import { getLatestRelease } from "@/lib/github-release";
 
 export const metadata: Metadata = {
   title: "Security Architecture",
@@ -33,7 +34,11 @@ const SPECS = [
   },
 ];
 
-export default function SecurityPage() {
+export default async function SecurityPage() {
+  const release = await getLatestRelease();
+  const [major, minor] = release.version.split(".");
+  const supportedSeries = major && minor ? `${major}.${minor}.x` : `${release.version}`;
+
   return (
     <div className="bg-porcelain-grid min-h-[calc(100vh-120px)] px-4 pb-20 pt-24 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-4xl">
@@ -95,7 +100,7 @@ export default function SecurityPage() {
           </p>
 
           <h2 className="mt-6 text-base font-bold text-slate-900">Supported Versions</h2>
-          <p className="mt-1 font-mono text-sm text-slate-700">1.2.x — Actively Supported</p>
+          <p className="mt-1 font-mono text-sm text-slate-700">{supportedSeries} — Actively Supported</p>
 
           <h2 className="mt-6 text-base font-bold text-slate-900">Reporting a Vulnerability</h2>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">

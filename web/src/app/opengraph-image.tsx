@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
+import { getLatestRelease } from "@/lib/github-release";
 
 export const alt =
   "NotchVault — Local-first macOS clipboard manager and AES-256-GCM secrets vault tucked inside the MacBook notch";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-export default function OpenGraphImage() {
+export default async function OpenGraphImage() {
+  const release = await getLatestRelease();
   const iconBuffer = readFileSync(
     join(process.cwd(), "public", "images", "notchvault-icon-128.png")
   );
@@ -126,7 +128,7 @@ export default function OpenGraphImage() {
               fontWeight: 700,
             }}
           >
-            NotchVault v1.2.0 · Native Swift 6 · macOS 14+
+            NotchVault {release.tagName} · Native Swift 6 · macOS 14+
           </div>
 
           <div
