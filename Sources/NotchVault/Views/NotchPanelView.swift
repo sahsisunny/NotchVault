@@ -407,265 +407,331 @@ public struct NotchPanelView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            // Single persistent morphing shell: always pure black when collapsed to blend with the physical notch,
-            // smoothly expanding into the configured Light (Porcelain) or Dark (Obsidian) shelf.
-            ZStack(alignment: .top) {
-                // Compact ears layer (fades cleanly when expanding or showing the capture chin)
-                compactEars
-                    .frame(width: collapsedWidth, height: geometry.notchHeight)
-                    .opacity(isExpanded || isShowingCaptureChin || isShowingPolishChin ? 0 : 1)
-                    .scaleEffect(isExpanded || isShowingCaptureChin || isShowingPolishChin ? 0.92 : 1.0, anchor: .top)
-                    .blur(radius: isExpanded || isShowingCaptureChin || isShowingPolishChin ? 3 : 0)
-                    .allowsHitTesting(!isExpanded && !isShowingCaptureChin && !isShowingPolishChin)
-                    .animation(
-                        (isExpanded ? isOpenInstant : isCaptureInstant)
-                            ? nil
-                            : (isExpanded || isShowingCaptureChin || isShowingPolishChin
-                                ? .easeOut(duration: 0.14)
-                                : .easeOut(duration: 0.20).delay(0.08)),
-                        value: isExpanded || isShowingCaptureChin || isShowingPolishChin
-                    )
-
-                // Unobstructed capture chin strictly BELOW the physical camera notch
-                if isShowingCaptureChin, let event = store.liveNotchEvent {
-                    captureChinBanner(event: event)
-                        .frame(width: captureChinWidth, height: captureChinHeight, alignment: .bottom)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            hoverCloseTask?.cancel()
-                            hoverOpenTask?.cancel()
-                            withAnimation(openSpring) {
-                                store.isNotchExpanded = true
-                            }
-                        }
-                        .transition(isCaptureInstant ? .identity : .opacity)
-                }
-
-                // Actionable Indian English polish banner strictly BELOW the physical camera notch
-                if isShowingPolishChin, let banner = store.polishBanner {
-                    polishChinBanner(banner)
-                        .frame(width: polishChinWidth, height: polishChinHeight, alignment: .bottom)
-                        .transition(isCaptureInstant ? .identity : .opacity)
-                }
-
-                // Expanded shelf layer (hidden during transparent blueprint size preview!)
-                let openStyle = store.settings.notchOpenAnimationStyle
-                let isReduced = isOpenInstant
-                let closedOffsetY: CGFloat = {
-                    if isReduced { return 0 }
-                    switch openStyle {
-                    case .curtainReveal: return -28
-                    case .snappyCrisp: return -6
-                    default: return -18
-                    }
-                }()
-                let closedScaleX: CGFloat = (!isReduced && openStyle == .elasticBounce) ? 0.88 : ((!isReduced && openStyle == .snappyCrisp) ? 0.98 : ((!isReduced && openStyle == .curtainReveal) ? 1.0 : 0.95))
-                let closedScaleY: CGFloat = {
-                    if isReduced { return 1.0 }
-                    switch openStyle {
-                    case .curtainReveal: return 0.16
-                    case .elasticBounce: return 0.84
-                    case .snappyCrisp: return 0.96
-                    default: return 0.95
-                    }
-                }()
-                let closedBlur: CGFloat = (!isReduced && openStyle != .snappyCrisp) ? 6 : 0
-
-                expandedShelfContent
-                    .frame(width: userExpandedWidth, height: targetHeight, alignment: .top)
-                    .opacity(isExpanded && !store.isPreviewingNotchSize ? 1 : 0)
-                    .offset(y: isExpanded ? 0 : closedOffsetY)
-                    .scaleEffect(x: isExpanded ? 1.0 : closedScaleX, y: isExpanded ? 1.0 : closedScaleY, anchor: .top)
-                    .blur(radius: isExpanded ? 0 : closedBlur)
-                    .allowsHitTesting(isExpanded && !store.isPreviewingNotchSize)
-                    .animation(
-                        isReduced
-                            ? nil
-                            : (isExpanded
-                                ? (openStyle == .origamiUnfold ? .easeOut(duration: 0.25).delay(0.08)
-                                   : openStyle == .curtainReveal ? .easeOut(duration: 0.26).delay(0.24)
-                                   : openStyle == .snappyCrisp ? .easeOut(duration: 0.09)
-                                   : .easeOut(duration: 0.24).delay(0.06))
-                                : .easeIn(duration: openStyle == .snappyCrisp ? 0.08 : 0.14)),
-                        value: isExpanded
-                    )
-
-                // Black hardware camera bezel cutout centered at the top when expanded in Light mode
-                if isExpanded && !store.isPreviewingNotchSize && expandedIsLight {
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 0,
-                        bottomLeadingRadius: 12,
-                        bottomTrailingRadius: 12,
-                        topTrailingRadius: 0
-                    )
-                    .fill(Color.black)
-                    .frame(width: geometry.notchWidth, height: geometry.notchHeight)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
-
-                // Transparent blueprint outline shown while dragging Width / Height in Settings
-                if store.isPreviewingNotchSize && isExpanded {
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("\(Int(userExpandedWidth)) × \(Int(userExpandedContentHeight)) pt")
-                                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(Capsule(style: .continuous).fill(NotchVaultTheme.blue))
-                        .shadow(color: NotchVaultTheme.blue.opacity(0.45), radius: 8, y: 2)
-                        .padding(.bottom, 14)
-                    }
-                    .frame(width: userExpandedWidth, height: targetHeight)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
-            }
-            .frame(width: targetWidth, height: targetHeight, alignment: .top)
-            .background(
-                ZStack {
-                    if store.isPreviewingNotchSize && isExpanded {
-                        currentShape.fill(NotchVaultTheme.blue.opacity(0.11))
-                    } else if isExpanded || shellWidthExpanded || shellHeightExpanded {
-                        currentShape.fill(shelfBackground)
-                    } else {
-                        currentShape.fill(Color.black)
-                    }
-                }
-            )
-            .clipShape(currentShape)
-            .overlay(
-                Group {
-                    if store.isPreviewingNotchSize && isExpanded {
-                        currentShape.strokeBorder(
-                            NotchVaultTheme.blue.opacity(0.92),
-                            style: StrokeStyle(lineWidth: 2, dash: [7, 5])
-                        )
-                    } else if isExpanded {
-                        currentShape.strokeBorder(shelfBorder, lineWidth: 0.9)
-                    } else {
-                        currentShape.strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.clear,
-                                    Color.white.opacity(isHovered ? 0.08 : 0.0),
-                                    Color.white.opacity(isHovered || store.liveNotchEvent != nil ? 0.16 : 0.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.8
-                        )
-                    }
-                }
-            )
-            .shadow(
-                color: store.isPreviewingNotchSize
-                    ? NotchVaultTheme.blue.opacity(0.22)
-                    : Color.black.opacity(isExpanded ? (expandedIsLight ? 0.24 : 0.62) : (isHovered || store.liveNotchEvent != nil ? 0.42 : 0.0)),
-                radius: isExpanded ? (expandedIsLight ? 24 : 28) : (isHovered || store.liveNotchEvent != nil ? 14 : 0),
-                x: 0,
-                y: isExpanded ? (expandedIsLight ? 14 : 16) : (isHovered || store.liveNotchEvent != nil ? 5 : 0)
-            )
-            .notchCaptureEffect(
-                event: store.liveNotchEvent,
-                shape: currentShape,
-                style: store.settings.notchCopyAnimationStyle,
-                reduceMotion: reduceMotion || store.settings.reduceMotionOverride
-            )
-            // Shell-level 3D hinge & rubbery stretch so every opening style feels unmistakably different
-            .scaleEffect(x: 1.0, y: shellScaleY, anchor: .top)
-            .rotation3DEffect(
-                .degrees(shellUnfoldAngle),
-                axis: (x: 1, y: 0, z: 0),
-                anchor: .top,
-                perspective: 0.28
-            )
-            .contentShape(currentShape)
-            .onDrop(
-                of: [.fileURL, .image, .url, .utf8PlainText, .plainText],
-                isTargeted: $isDropTargeted
-            ) { providers in
-                handleDrop(providers)
-            }
-            .animation(hoverSpring, value: isHovered)
-            .animation(captureSpring, value: store.liveNotchEvent)
-            .animation(captureSpring, value: store.polishBanner)
-            .animation(store.isPreviewingNotchSize ? .easeOut(duration: 0.08) : openSpring, value: store.settings.notchExpandedWidth)
-            .animation(store.isPreviewingNotchSize ? .easeOut(duration: 0.08) : openSpring, value: store.settings.notchExpandedHeight)
-
+        let content = VStack(spacing: 0) {
+            notchShell
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onChange(of: hoverState.isPointerInside) { _, inside in
-            handleHoverChange(inside)
-        }
-        .onChange(of: isDropTargeted) { _, targeted in
-            interaction.isDropTargeted = targeted
-            if targeted {
-                hoverCloseTask?.cancel()
-                hoverCloseTask = nil
-                if !store.isNotchExpanded {
-                    withAnimation(openSpring) {
-                        store.isNotchExpanded = true
-                    }
-                }
-                withAnimation(reduceMotion ? nil : NotchVaultMotion.pillSlide) {
-                    activeTab = .tray
-                }
-            }
-        }
-        .onChange(of: transformPopoverItemID) { _, newValue in
-            interaction.isInteractionLocked = (newValue != nil)
-        }
-        .onChange(of: isSearchFocused) { _, _ in
-            syncEditingState()
-        }
-        .onChange(of: isNotesFocused) { _, _ in
-            syncEditingState()
-        }
-        .onChange(of: notchSearchQuery) { _, _ in
-            clampOrSeedSelectionAfterQueryChange()
-        }
-        .onChange(of: store.isPreviewingNotchSize) { _, previewing in
-            if previewing {
-                wasPreviewingSize = true
-            }
-        }
-        .onChange(of: store.isNotchExpanded) { _, expanded in
-            if !expanded {
-                hoverCloseTask?.cancel()
-                hoverCloseTask = nil
-                transformPopoverItemID = nil
-                interaction.isInteractionLocked = false
-                isSearchFocused = false
-                isNotesFocused = false
-                interaction.isNotchEditingText = false
-                selectedRowIndex = nil
-                isSearchVisible = false
-                notchSearchQuery = ""
-            }
-            runShellAnimation(expanding: expanded)
-            reportActiveRect()
-        }
-        .onChange(of: isHovered) { _, _ in reportActiveRect() }
-        .onChange(of: store.liveNotchEvent) { _, _ in reportActiveRect() }
-        .onChange(of: captureChinActionItem?.id) { _, _ in reportActiveRect() }
-        .onChange(of: store.polishBanner) { _, _ in reportActiveRect() }
-        .onChange(of: store.settings.notchExpandedWidth) { _, _ in reportActiveRect() }
-        .onChange(of: store.settings.notchExpandedHeight) { _, _ in reportActiveRect() }
-        .onChange(of: shellWidthExpanded) { _, _ in reportActiveRect() }
-        .onChange(of: shellHeightExpanded) { _, _ in reportActiveRect() }
         .onAppear {
             wireInteractionCallbacks()
             reportActiveRect()
         }
+
+        return attachRectObservers(to: attachStateObservers(to: content))
+    }
+
+    private var notchShell: some View {
+        ZStack(alignment: .top) {
+            compactEarsLayer
+            captureChinLayer
+            polishChinLayer
+            expandedShelfLayer
+            lightModeBezelCutout
+            sizePreviewOverlay
+        }
+        .frame(width: targetWidth, height: targetHeight, alignment: .top)
+        .background(shellBackgroundView)
+        .clipShape(currentShape)
+        .overlay(shellBorderOverlay)
+        .shadow(
+            color: shellShadowColor,
+            radius: shellShadowRadius,
+            x: 0,
+            y: shellShadowY
+        )
+        .notchCaptureEffect(
+            event: store.liveNotchEvent,
+            shape: currentShape,
+            style: store.settings.notchCopyAnimationStyle,
+            reduceMotion: reduceMotion || store.settings.reduceMotionOverride
+        )
+        // Shell-level 3D hinge & rubbery stretch so every opening style feels unmistakably different
+        .scaleEffect(x: 1.0, y: shellScaleY, anchor: .top)
+        .rotation3DEffect(
+            .degrees(shellUnfoldAngle),
+            axis: (x: 1, y: 0, z: 0),
+            anchor: .top,
+            perspective: 0.28
+        )
+        .contentShape(currentShape)
+        .onDrop(
+            of: [.fileURL, .image, .url, .utf8PlainText, .plainText],
+            isTargeted: $isDropTargeted
+        ) { providers in
+            handleDrop(providers)
+        }
+        .animation(hoverSpring, value: isHovered)
+        .animation(captureSpring, value: store.liveNotchEvent)
+        .animation(captureSpring, value: store.polishBanner)
+        .animation(store.isPreviewingNotchSize ? .easeOut(duration: 0.08) : openSpring, value: store.settings.notchExpandedWidth)
+        .animation(store.isPreviewingNotchSize ? .easeOut(duration: 0.08) : openSpring, value: store.settings.notchExpandedHeight)
+    }
+
+    private var isShowingAnyOverlay: Bool {
+        isExpanded || isShowingCaptureChin || isShowingPolishChin
+    }
+
+    private var compactEarsLayer: some View {
+        let hidden = isShowingAnyOverlay
+        let anim: Animation? = (isExpanded ? isOpenInstant : isCaptureInstant)
+            ? nil
+            : (hidden ? .easeOut(duration: 0.14) : .easeOut(duration: 0.20).delay(0.08))
+        return compactEars
+            .frame(width: collapsedWidth, height: geometry.notchHeight)
+            .opacity(hidden ? 0 : 1)
+            .scaleEffect(hidden ? 0.92 : 1.0, anchor: .top)
+            .blur(radius: hidden ? 3 : 0)
+            .allowsHitTesting(!hidden)
+            .animation(anim, value: hidden)
+    }
+
+    @ViewBuilder
+    private var captureChinLayer: some View {
+        if isShowingCaptureChin, let event = store.liveNotchEvent {
+            captureChinBanner(event: event)
+                .frame(width: captureChinWidth, height: captureChinHeight, alignment: .bottom)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    hoverCloseTask?.cancel()
+                    hoverOpenTask?.cancel()
+                    withAnimation(openSpring) {
+                        store.isNotchExpanded = true
+                    }
+                }
+                .transition(isCaptureInstant ? .identity : .opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var polishChinLayer: some View {
+        if isShowingPolishChin, let banner = store.polishBanner {
+            polishChinBanner(banner)
+                .frame(width: polishChinWidth, height: polishChinHeight, alignment: .bottom)
+                .transition(isCaptureInstant ? .identity : .opacity)
+        }
+    }
+
+    private var expandedShelfLayer: some View {
+        let openStyle = store.settings.notchOpenAnimationStyle
+        let isReduced = isOpenInstant
+        let closedOffsetY: CGFloat = {
+            if isReduced { return 0 }
+            switch openStyle {
+            case .curtainReveal: return -28
+            case .snappyCrisp: return -6
+            default: return -18
+            }
+        }()
+        let closedScaleX: CGFloat = {
+            guard !isReduced else { return 1.0 }
+            switch openStyle {
+            case .elasticBounce: return 0.88
+            case .snappyCrisp: return 0.98
+            case .curtainReveal: return 1.0
+            default: return 0.95
+            }
+        }()
+        let closedScaleY: CGFloat = {
+            if isReduced { return 1.0 }
+            switch openStyle {
+            case .curtainReveal: return 0.16
+            case .elasticBounce: return 0.84
+            case .snappyCrisp: return 0.96
+            default: return 0.95
+            }
+        }()
+        let closedBlur: CGFloat = (!isReduced && openStyle != .snappyCrisp) ? 6 : 0
+        let contentVisible = isExpanded && !store.isPreviewingNotchSize
+        let shelfAnim: Animation? = {
+            guard !isReduced else { return nil }
+            if isExpanded {
+                switch openStyle {
+                case .origamiUnfold: return .easeOut(duration: 0.25).delay(0.08)
+                case .curtainReveal: return .easeOut(duration: 0.26).delay(0.24)
+                case .snappyCrisp: return .easeOut(duration: 0.09)
+                default: return .easeOut(duration: 0.24).delay(0.06)
+                }
+            }
+            return .easeIn(duration: openStyle == .snappyCrisp ? 0.08 : 0.14)
+        }()
+
+        return expandedShelfContent
+            .frame(width: userExpandedWidth, height: targetHeight, alignment: .top)
+            .opacity(contentVisible ? 1 : 0)
+            .offset(y: isExpanded ? 0 : closedOffsetY)
+            .scaleEffect(x: isExpanded ? 1.0 : closedScaleX, y: isExpanded ? 1.0 : closedScaleY, anchor: .top)
+            .blur(radius: isExpanded ? 0 : closedBlur)
+            .allowsHitTesting(contentVisible)
+            .animation(shelfAnim, value: isExpanded)
+    }
+
+    @ViewBuilder
+    private var lightModeBezelCutout: some View {
+        if isExpanded && !store.isPreviewingNotchSize && expandedIsLight {
+            UnevenRoundedRectangle(
+                topLeadingRadius: 0,
+                bottomLeadingRadius: 12,
+                bottomTrailingRadius: 12,
+                topTrailingRadius: 0
+            )
+            .fill(Color.black)
+            .frame(width: geometry.notchWidth, height: geometry.notchHeight)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var sizePreviewOverlay: some View {
+        if store.isPreviewingNotchSize && isExpanded {
+            VStack {
+                Spacer()
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("\(Int(userExpandedWidth)) × \(Int(userExpandedContentHeight)) pt")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Capsule(style: .continuous).fill(NotchVaultTheme.blue))
+                .shadow(color: NotchVaultTheme.blue.opacity(0.45), radius: 8, y: 2)
+                .padding(.bottom, 14)
+            }
+            .frame(width: userExpandedWidth, height: targetHeight)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var shellBackgroundView: some View {
+        if store.isPreviewingNotchSize && isExpanded {
+            currentShape.fill(NotchVaultTheme.blue.opacity(0.11))
+        } else if isExpanded || shellWidthExpanded || shellHeightExpanded {
+            currentShape.fill(shelfBackground)
+        } else {
+            currentShape.fill(Color.black)
+        }
+    }
+
+    @ViewBuilder
+    private var shellBorderOverlay: some View {
+        if store.isPreviewingNotchSize && isExpanded {
+            currentShape.strokeBorder(
+                NotchVaultTheme.blue.opacity(0.92),
+                style: StrokeStyle(lineWidth: 2, dash: [7, 5])
+            )
+        } else if isExpanded {
+            currentShape.strokeBorder(shelfBorder, lineWidth: 0.9)
+        } else {
+            let rimActive = isHovered || store.liveNotchEvent != nil
+            currentShape.strokeBorder(
+                LinearGradient(
+                    colors: [
+                        Color.clear,
+                        Color.white.opacity(isHovered ? 0.08 : 0.0),
+                        Color.white.opacity(rimActive ? 0.16 : 0.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.8
+            )
+        }
+    }
+
+    private var shellShadowColor: Color {
+        if store.isPreviewingNotchSize {
+            return NotchVaultTheme.blue.opacity(0.22)
+        }
+        if isExpanded {
+            return Color.black.opacity(expandedIsLight ? 0.24 : 0.62)
+        }
+        let rimActive = isHovered || store.liveNotchEvent != nil
+        return Color.black.opacity(rimActive ? 0.42 : 0.0)
+    }
+
+    private var shellShadowRadius: CGFloat {
+        if isExpanded {
+            return expandedIsLight ? 24 : 28
+        }
+        return (isHovered || store.liveNotchEvent != nil) ? 14 : 0
+    }
+
+    private var shellShadowY: CGFloat {
+        if isExpanded {
+            return expandedIsLight ? 14 : 16
+        }
+        return (isHovered || store.liveNotchEvent != nil) ? 5 : 0
+    }
+
+    private func attachStateObservers<V: View>(to view: V) -> some View {
+        view
+            .onChange(of: hoverState.isPointerInside) { _, inside in
+                handleHoverChange(inside)
+            }
+            .onChange(of: isDropTargeted) { _, targeted in
+                interaction.isDropTargeted = targeted
+                if targeted {
+                    hoverCloseTask?.cancel()
+                    hoverCloseTask = nil
+                    if !store.isNotchExpanded {
+                        withAnimation(openSpring) {
+                            store.isNotchExpanded = true
+                        }
+                    }
+                    withAnimation(reduceMotion ? nil : NotchVaultMotion.pillSlide) {
+                        activeTab = .tray
+                    }
+                }
+            }
+            .onChange(of: transformPopoverItemID) { _, newValue in
+                interaction.isInteractionLocked = (newValue != nil)
+            }
+            .onChange(of: isSearchFocused) { _, _ in
+                syncEditingState()
+            }
+            .onChange(of: isNotesFocused) { _, _ in
+                syncEditingState()
+            }
+            .onChange(of: notchSearchQuery) { _, _ in
+                clampOrSeedSelectionAfterQueryChange()
+            }
+            .onChange(of: store.isPreviewingNotchSize) { _, previewing in
+                if previewing {
+                    wasPreviewingSize = true
+                }
+            }
+            .onChange(of: store.isNotchExpanded) { _, expanded in
+                if !expanded {
+                    hoverCloseTask?.cancel()
+                    hoverCloseTask = nil
+                    transformPopoverItemID = nil
+                    interaction.isInteractionLocked = false
+                    isSearchFocused = false
+                    isNotesFocused = false
+                    interaction.isNotchEditingText = false
+                    selectedRowIndex = nil
+                    isSearchVisible = false
+                    notchSearchQuery = ""
+                }
+                runShellAnimation(expanding: expanded)
+                reportActiveRect()
+            }
+    }
+
+    private func attachRectObservers<V: View>(to view: V) -> some View {
+        view
+            .onChange(of: isHovered) { _, _ in reportActiveRect() }
+            .onChange(of: store.liveNotchEvent) { _, _ in reportActiveRect() }
+            .onChange(of: captureChinActionItem?.id) { _, _ in reportActiveRect() }
+            .onChange(of: store.polishBanner) { _, _ in reportActiveRect() }
+            .onChange(of: store.settings.notchExpandedWidth) { _, _ in reportActiveRect() }
+            .onChange(of: store.settings.notchExpandedHeight) { _, _ in reportActiveRect() }
+            .onChange(of: shellWidthExpanded) { _, _ in reportActiveRect() }
+            .onChange(of: shellHeightExpanded) { _, _ in reportActiveRect() }
     }
 
     private func runShellAnimation(expanding: Bool) {
