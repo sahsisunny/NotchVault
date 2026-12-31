@@ -13,6 +13,15 @@ public final class GlobalShortcutManager {
     private static let quickPopupHotKeyID: UInt32 = 1
     private static let workspaceHotKeyID: UInt32 = 2
     private static let polishTextHotKeyID: UInt32 = 3
+    public static let pasteQueueHotKeyID: UInt32 = 4
+
+    public static let defaultPasteQueueShortcut = ShortcutBinding(
+        keyCode: 9, // kVK_ANSI_V
+        carbonModifiers: ShortcutBinding.optionMask | ShortcutBinding.cmdMask,
+        displayString: "⌥⌘V"
+    )
+
+    public private(set) var lastPasteQueueRegistrationOK: Bool = false
 
     public init() {
         Self.sharedInstance = self
@@ -25,6 +34,7 @@ public final class GlobalShortcutManager {
         }
         hotKeyRefs.removeAll()
         handlers.removeAll()
+        lastPasteQueueRegistrationOK = false
     }
 
     public func unregisterAll() {
@@ -101,9 +111,11 @@ public final class GlobalShortcutManager {
         quickPopup: ShortcutBinding,
         workspace: ShortcutBinding,
         polishText: ShortcutBinding,
+        pasteQueue: ShortcutBinding? = nil,
         onQuickPopup: @escaping () -> Void,
         onWorkspace: @escaping () -> Void,
-        onPolishText: @escaping () -> Void
+        onPolishText: @escaping () -> Void,
+        onPasteQueue: (() -> Void)? = nil
     ) -> (quickOK: Bool, workspaceOK: Bool, polishOK: Bool) {
         unregisterHotKeys()
         Self.sharedInstance = self
@@ -140,6 +152,23 @@ public final class GlobalShortcutManager {
                 modifiers: polishText.carbonModifiers,
                 action: onPolishText
             )
+        }
+
+        if let pasteQueue, let onPasteQueue {
+            if pasteQueue.conflicts(with: quickPopup)
+                || pasteQueue.conflicts(with: workspace)
+                || pasteQueue.conflicts(with: polishText) {
+                lastPasteQueueRegistrationOK = false
+            } else {
+                lastPasteQueueRegistrationOK = register(
+                    id: Self.pasteQueueHotKeyID,
+                    keyCode: pasteQueue.keyCode,
+                    modifiers: pasteQueue.carbonModifiers,
+                    action: onPasteQueue
+                )
+            }
+        } else {
+            lastPasteQueueRegistrationOK = false
         }
 
         return (quickOK: quickOK, workspaceOK: workspaceOK, polishOK: polishOK)

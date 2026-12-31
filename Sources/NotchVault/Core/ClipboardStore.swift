@@ -9,11 +9,27 @@ public struct NotchLiveEvent: Equatable, Sendable {
     public let id: UUID
     public let label: String
     public let kind: ContentKind
+    public let itemID: UUID?
 
-    public init(id: UUID = UUID(), label: String, kind: ContentKind) {
+    public init(id: UUID = UUID(), label: String, kind: ContentKind, itemID: UUID? = nil) {
         self.id = id
         self.label = label
         self.kind = kind
+        self.itemID = itemID
+    }
+}
+
+public struct NoteRephraseFeedback: Equatable, Sendable {
+    public let id: UUID
+    public let noteID: UUID
+    public let message: String
+    public let isError: Bool
+
+    public init(id: UUID = UUID(), noteID: UUID, message: String, isError: Bool) {
+        self.id = id
+        self.noteID = noteID
+        self.message = message
+        self.isError = isError
     }
 }
 
@@ -68,24 +84,59 @@ public final class ClipboardStore: ObservableObject {
     @Published public private(set) var polishingItemIDs: Set<UUID> = []
     @Published public var polishBanner: PolishBannerState?
     public var onShortcutsChanged: ((ShortcutBinding, ShortcutBinding, ShortcutBinding) -> Void)?
+    public var onWillShowLiveNotchEvent: (() -> Void)?
     @Published public var liveNotchEvent: NotchLiveEvent?
     @Published public var recentlyCopiedItemID: UUID?
     @Published public var deletingItemIDs: Set<UUID> = []
     @Published public var isNotchExpanded: Bool = false
     @Published public var isPreviewingNotchSize: Bool = false
+    /// Tracks the Notch Dimensions card bounds so clicks inside its controls do not dismiss preview on mouse-down.
+    public weak var notchDimensionsAnchorView: NSView?
     @Published public var requestedSettingsNavigation: Bool = false
     @Published public var requestedAboutNavigation: Bool = false
     @Published public private(set) var storageUsage: StorageUsage = .empty
     @Published public private(set) var isCalculatingStorage: Bool = false
+    @Published public private(set) var trayItems: [TrayItem] = []
+    @Published public private(set) var notes: [ScratchpadNote] = [ScratchpadNote()]
+    @Published public var activeNoteID: UUID = UUID()
+    @Published public var scratchpadText: String = ""
+    @Published public private(set) var rephrasingNoteIDs: Set<UUID> = []
+    @Published public private(set) var noteRephraseBackups: [UUID: String] = [:]
+    @Published public var noteRephraseFeedback: NoteRephraseFeedback?
+    @Published public private(set) var pasteQueue: [PasteQueueEntry] = []
+    @Published public private(set) var pasteQueueCursor: Int = 0
+    @Published public private(set) var ocrInProgressIDs: Set<UUID> = []
+    @Published public private(set) var rephrasingItemIDs: Set<UUID> = []
+
+    public var isPolishWorking: Bool {
+        polishBanner?.mode == .working
+    }
+
+    public var activeBurnCount: Int {
+        items.reduce(0) { $0 + ($1.expiresAt != nil ? 1 : 0) }
+    }
+
+    public var isPasteQueueActive: Bool {
+        !pasteQueue.isEmpty && pasteQueueCursor < pasteQueue.count
+    }
+
+    public var currentPasteQueueNext: PasteQueueEntry? {
+        guard pasteQueueCursor < pasteQueue.count else { return nil }
+        return pasteQueue[pasteQueueCursor]
+    }
 
     public let storage = ClipboardStorage()
     private let pasteboard = NSPasteboard.general
     private var lastChangeCount: Int
     private var lastActiveClipboardItem: (id: UUID, changeCount: Int)?
     private var monitorTimer: Timer?
+    private var burnExpiryTimer: Timer?
     private var ignoringNextChange = false
     private var imageCache: [String: NSImage] = [:]
+    private var ocrCache: [UUID: String] = [:]
     private var polishBannerDismissTask: Task<Void, Never>?
+    private var scratchpadSaveTask: Task<Void, Never>?
+    private var noteFeedbackDismissTask: Task<Void, Never>?
     private var activePolishRequestID: UUID?
     private var isPolishBannerHovered = false
 
@@ -111,11 +162,7 @@ public final class ClipboardStore: ObservableObject {
             self.items = []
             self.lastError = loadErr
         } else if loadedItems.isEmpty {
-            self.items = Self.seedDemoItems()
-            if loadedSettings.autoOrganizeCollections {
-                _ = autoOrganizeUnassigned()
-            }
-            self.storage.saveHistory(self.items)
+            self.items = []
         } else {
             self.items = loadedItems.map { item in
                 var copy = item
@@ -140,8 +187,16 @@ public final class ClipboardStore: ObservableObject {
                 self.storage.saveHistory(self.items)
             }
         }
+        self.trayItems = storage.loadTray()
+        let loadedNotes = storage.loadNotes()
+        let initialNotes = loadedNotes.isEmpty ? [ScratchpadNote()] : loadedNotes
+        self.notes = initialNotes
+        self.activeNoteID = initialNotes[0].id
+        self.scratchpadText = initialNotes[0].content
+        pruneExpiredBurnClips(silent: true)
         self.selectedItemID = self.workspaceItems.first?.id
 
+        syncBurnExpiryTimer()
         startMonitoring()
     }
 
@@ -371,6 +426,13 @@ public final class ClipboardStore: ObservableObject {
     public func stopMonitoring() {
         monitorTimer?.invalidate()
         monitorTimer = nil
+        burnExpiryTimer?.invalidate()
+        burnExpiryTimer = nil
+        if scratchpadSaveTask != nil {
+            scratchpadSaveTask?.cancel()
+            scratchpadSaveTask = nil
+            storage.saveScratchpad(scratchpadText)
+        }
     }
 
     private func checkPasteboard() {
@@ -416,7 +478,7 @@ public final class ClipboardStore: ObservableObject {
             if let first = items.first, first.kind == .fileReference, first.filePaths == paths {
                 lastActiveClipboardItem = (first.id, currentCount)
                 lastCopiedPulse.toggle()
-                emitLiveNotchEvent(label: first.allTags.first?.uppercased() ?? first.kind.shortLabel, kind: first.kind)
+                emitLiveNotchEvent(label: first.allTags.first?.uppercased() ?? first.kind.shortLabel, kind: first.kind, itemID: first.id)
                 return
             }
             let item = ClipboardItem(
@@ -448,7 +510,7 @@ public final class ClipboardStore: ObservableObject {
             if let first = items.first, !first.isVaultSecret, first.content == text, first.kind != .image {
                 lastActiveClipboardItem = (first.id, currentCount)
                 lastCopiedPulse.toggle()
-                emitLiveNotchEvent(label: first.allTags.first?.uppercased() ?? first.kind.shortLabel, kind: first.kind)
+                emitLiveNotchEvent(label: first.allTags.first?.uppercased() ?? first.kind.shortLabel, kind: first.kind, itemID: first.id)
                 return
             }
 
@@ -458,7 +520,7 @@ public final class ClipboardStore: ObservableObject {
                     if let first = items.first, first.isVaultSecret, SecretVault.shared.open(first.content) == text {
                         lastActiveClipboardItem = (first.id, currentCount)
                         lastCopiedPulse.toggle()
-                        emitLiveNotchEvent(label: "VAULT", kind: .jwt)
+                        emitLiveNotchEvent(label: "VAULT", kind: .jwt, itemID: first.id)
                         return
                     }
                     saveSecretToVault(
@@ -601,7 +663,7 @@ public final class ClipboardStore: ObservableObject {
         }
         storage.saveHistory(items)
         lastCopiedPulse.toggle()
-        emitLiveNotchEvent(label: "VAULT", kind: .jwt)
+        emitLiveNotchEvent(label: "VAULT", kind: .jwt, itemID: item.id)
         showToast("Encrypted & saved to Vault")
     }
 
@@ -794,7 +856,7 @@ public final class ClipboardStore: ObservableObject {
         }
         storage.saveHistory(items)
         lastCopiedPulse.toggle()
-        emitLiveNotchEvent(label: enriched.allTags.first?.uppercased() ?? enriched.kind.shortLabel, kind: enriched.kind)
+        emitLiveNotchEvent(label: enriched.allTags.first?.uppercased() ?? enriched.kind.shortLabel, kind: enriched.kind, itemID: enriched.id)
 
         // 3. Immediate non-blocking on-device Apple Intelligence refinement for EVERY copy
         if settings.enableAppleIntelligence {
@@ -1376,26 +1438,20 @@ public final class ClipboardStore: ObservableObject {
             settings: settings
         )
         let event = NotchLiveEvent(label: chosen.0, kind: chosen.1)
-        let animate = !settings.reduceMotionOverride && settings.notchCopyAnimationStyle != .none
-        if animate {
-            withAnimation(NotchVaultMotion.notchMorph) {
-                liveNotchEvent = event
-            }
-        } else {
-            liveNotchEvent = event
-        }
+        onWillShowLiveNotchEvent?()
+        liveNotchEvent = event
         Task {
             try? await Task.sleep(nanoseconds: 1_900_000_000)
             if self.liveNotchEvent?.id == event.id {
-                if !self.settings.reduceMotionOverride && self.settings.notchCopyAnimationStyle != .none {
-                    withAnimation(NotchVaultMotion.notchMorph) {
-                        self.liveNotchEvent = nil
-                    }
-                } else {
-                    self.liveNotchEvent = nil
-                }
+                self.liveNotchEvent = nil
             }
         }
+    }
+
+    public func endNotchSizePreview() {
+        guard isPreviewingNotchSize else { return }
+        isPreviewingNotchSize = false
+        isNotchExpanded = false
     }
 
     public func previewNotchOpenAnimation() {
@@ -1422,32 +1478,20 @@ public final class ClipboardStore: ObservableObject {
         }
     }
 
-    private func emitLiveNotchEvent(label: String, kind: ContentKind) {
+    private func emitLiveNotchEvent(label: String, kind: ContentKind, itemID: UUID? = nil) {
         SoundEffectsManager.shared.play(
             for: kind,
             isVault: label.uppercased().contains("VAULT"),
             settings: settings
         )
         guard settings.showLiveCopyPulseInNotch else { return }
-        let event = NotchLiveEvent(label: label, kind: kind)
-        let animate = !settings.reduceMotionOverride && settings.notchCopyAnimationStyle != .none
-        if animate {
-            withAnimation(NotchVaultMotion.notchMorph) {
-                liveNotchEvent = event
-            }
-        } else {
-            liveNotchEvent = event
-        }
+        let event = NotchLiveEvent(label: label, kind: kind, itemID: itemID)
+        onWillShowLiveNotchEvent?()
+        liveNotchEvent = event
         Task {
             try? await Task.sleep(nanoseconds: 1_900_000_000)
             if self.liveNotchEvent?.id == event.id {
-                if !self.settings.reduceMotionOverride && self.settings.notchCopyAnimationStyle != .none {
-                    withAnimation(NotchVaultMotion.notchMorph) {
-                        self.liveNotchEvent = nil
-                    }
-                } else {
-                    self.liveNotchEvent = nil
-                }
+                self.liveNotchEvent = nil
             }
         }
     }
@@ -1538,6 +1582,696 @@ public final class ClipboardStore: ObservableObject {
         return false
     }
 
+    @discardableResult
+    public func applyQuickTransform(_ transform: QuickTransform, to item: ClipboardItem) -> Bool {
+        guard !item.isVaultSecret,
+              let result = NotchQuickTransforms.apply(transform, to: item.content) else {
+            return false
+        }
+        copyToClipboard(result, label: transform.toastLabel)
+        emitLiveNotchEvent(label: transform.shortLabel, kind: item.kind, itemID: item.id)
+        return true
+    }
+
+    // MARK: - Shelf Drop Tray
+    public func addTrayFile(url: URL) {
+        let added = appendTrayFileInternal(url: url)
+        if added {
+            storage.saveTray(trayItems)
+            showToast("Added to Tray")
+        } else {
+            showToast("Already in Tray")
+        }
+    }
+
+    @discardableResult
+    private func appendTrayFileInternal(url: URL) -> Bool {
+        let path = url.path
+        guard !trayItems.contains(where: { $0.kind == .file && $0.filePath == path }) else {
+            return false
+        }
+        let size = ClipMediaHelpers.fileSize(at: path)
+        let trayItem = TrayItem(
+            kind: .file,
+            title: url.lastPathComponent,
+            filePath: path,
+            byteSize: size > 0 ? size : nil
+        )
+        withAnimation(NotchVaultMotion.crisp) {
+            trayItems.insert(trayItem, at: 0)
+        }
+        return true
+    }
+
+    public func addTrayText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let isURL = ClipboardIntelligence.isURL(trimmed)
+        let singleLine = trimmed
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
+        let title = singleLine.count > 80 ? String(singleLine.prefix(80)) + "…" : singleLine
+        let trayItem = TrayItem(
+            kind: isURL ? .url : .text,
+            title: title,
+            textContent: trimmed
+        )
+        withAnimation(NotchVaultMotion.crisp) {
+            trayItems.insert(trayItem, at: 0)
+        }
+        storage.saveTray(trayItems)
+        showToast(isURL ? "Added URL to Tray" : "Added to Tray")
+    }
+
+    public func addTrayImage(_ image: NSImage, title: String? = nil) {
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let pngData = bitmap.representation(using: .png, properties: [:]) else {
+            reportError("Could not encode tray image")
+            return
+        }
+        let id = UUID()
+        guard let fileName = storage.saveImageData(pngData, id: id) else {
+            reportError("Could not save tray image to disk")
+            return
+        }
+        imageCache[fileName] = image
+        let cleanedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = (cleanedTitle?.isEmpty == false ? cleanedTitle! : "Tray Image")
+        let meta = "\(bitmap.pixelsWide)×\(bitmap.pixelsHigh) px"
+        let trayItem = TrayItem(
+            id: id,
+            kind: .image,
+            title: resolvedTitle,
+            textContent: meta,
+            imageFileName: fileName,
+            byteSize: Int64(pngData.count)
+        )
+        withAnimation(NotchVaultMotion.crisp) {
+            trayItems.insert(trayItem, at: 0)
+        }
+        storage.saveTray(trayItems)
+        showToast("Added image to Tray")
+        refreshStorageUsage()
+    }
+
+    public func addTrayFromClipboardItem(_ item: ClipboardItem) {
+        guard !item.isVaultSecret else {
+            showToast("Vault secrets cannot be added to Tray")
+            return
+        }
+        if item.kind == .fileReference, let paths = item.filePaths, !paths.isEmpty {
+            var addedCount = 0
+            for path in paths.reversed() {
+                if appendTrayFileInternal(url: URL(fileURLWithPath: path)) {
+                    addedCount += 1
+                }
+            }
+            if addedCount > 0 {
+                storage.saveTray(trayItems)
+                showToast(addedCount == 1 ? "Added to Tray" : "Added \(addedCount) files to Tray")
+            } else {
+                showToast("Already in Tray")
+            }
+            return
+        }
+        if item.kind == .image {
+            guard let image = loadImage(for: item) else {
+                showToast("Image file unavailable")
+                return
+            }
+            addTrayImage(image, title: item.snippetTitle ?? item.displayTitle)
+            return
+        }
+        addTrayText(item.content)
+    }
+
+    public func removeTrayItem(_ item: TrayItem) {
+        withAnimation(NotchVaultMotion.crisp) {
+            trayItems.removeAll { $0.id == item.id }
+        }
+        if let fileName = item.imageFileName,
+           !items.contains(where: { $0.imageFileName == fileName }),
+           !trayItems.contains(where: { $0.imageFileName == fileName }) {
+            imageCache.removeValue(forKey: fileName)
+            storage.deleteImage(fileName: fileName)
+            refreshStorageUsage()
+        }
+        storage.saveTray(trayItems)
+    }
+
+    public func clearTray() {
+        let removed = trayItems
+        guard !removed.isEmpty else { return }
+        withAnimation(NotchVaultMotion.crisp) {
+            trayItems.removeAll()
+        }
+        var removedImage = false
+        for item in removed {
+            if let fileName = item.imageFileName,
+               !items.contains(where: { $0.imageFileName == fileName }) {
+                imageCache.removeValue(forKey: fileName)
+                storage.deleteImage(fileName: fileName)
+                removedImage = true
+            }
+        }
+        storage.saveTray(trayItems)
+        showToast("Cleared Tray")
+        if removedImage {
+            refreshStorageUsage()
+        }
+    }
+
+    public func copyTrayItem(_ item: TrayItem) {
+        switch item.kind {
+        case .file:
+            guard let path = item.filePath, FileManager.default.fileExists(atPath: path) else {
+                showToast("File no longer exists")
+                return
+            }
+            let url = URL(fileURLWithPath: path) as NSURL
+            ignoringNextChange = true
+            pasteboard.clearContents()
+            pasteboard.writeObjects([url])
+            lastChangeCount = pasteboard.changeCount
+            showToast("Copied file")
+        case .image:
+            guard let fileName = item.imageFileName, let image = loadImage(fileName: fileName) else {
+                showToast("Image unavailable")
+                return
+            }
+            ignoringNextChange = true
+            pasteboard.clearContents()
+            pasteboard.writeObjects([image])
+            lastChangeCount = pasteboard.changeCount
+            showToast("Copied image")
+        case .text, .url:
+            let value = item.textContent ?? item.title
+            guard !value.isEmpty else { return }
+            copyToClipboard(value, label: item.kind == .url ? "Copied URL" : "Copied text")
+        }
+    }
+
+    // MARK: - Shelf Scratchpad (Multiple Notes)
+    public var hasAnyNoteContent: Bool {
+        notes.contains { !$0.isBlank }
+    }
+
+    public var activeNote: ScratchpadNote {
+        notes.first(where: { $0.id == activeNoteID }) ?? notes[0]
+    }
+
+    public func addNote() {
+        flushPendingScratchpadSave()
+        guard notes.count < 30 else {
+            showToast("Notes limit reached (30)")
+            return
+        }
+        let note = ScratchpadNote()
+        notes.append(note)
+        activeNoteID = note.id
+        scratchpadText = note.content
+        noteRephraseFeedback = nil
+        storage.saveNotes(notes)
+    }
+
+    public func selectNote(_ id: UUID) {
+        guard id != activeNoteID, let target = notes.first(where: { $0.id == id }) else { return }
+        flushPendingScratchpadSave()
+        activeNoteID = target.id
+        scratchpadText = target.content
+        if noteRephraseFeedback?.noteID != target.id {
+            noteRephraseFeedback = nil
+        }
+    }
+
+    public func deleteNote(_ id: UUID) {
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        noteRephraseBackups.removeValue(forKey: id)
+        if noteRephraseFeedback?.noteID == id {
+            noteRephraseFeedback = nil
+        }
+        if notes.count <= 1 {
+            clearScratchpad()
+            return
+        }
+        if activeNoteID == id {
+            scratchpadSaveTask?.cancel()
+            scratchpadSaveTask = nil
+        } else {
+            flushPendingScratchpadSave()
+        }
+        notes.remove(at: index)
+        if activeNoteID == id {
+            let nextIndex = min(index, notes.count - 1)
+            activeNoteID = notes[nextIndex].id
+            scratchpadText = notes[nextIndex].content
+        }
+        storage.saveNotes(notes)
+    }
+
+    public func flushPendingScratchpadSave() {
+        guard scratchpadSaveTask != nil else { return }
+        scratchpadSaveTask?.cancel()
+        scratchpadSaveTask = nil
+        storage.saveNotes(notes)
+    }
+
+    public func updateScratchpad(_ text: String) {
+        scratchpadText = text
+        if let idx = notes.firstIndex(where: { $0.id == activeNoteID }) {
+            notes[idx].content = text
+            notes[idx].updatedAt = Date()
+        } else {
+            let fallback = ScratchpadNote(id: activeNoteID, content: text)
+            notes.append(fallback)
+        }
+        if noteRephraseFeedback?.noteID == activeNoteID {
+            noteRephraseFeedback = nil
+        }
+        scratchpadSaveTask?.cancel()
+        scratchpadSaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.storage.saveNotes(self.notes)
+            self.scratchpadSaveTask = nil
+        }
+    }
+
+    public func copyScratchpad() {
+        guard !scratchpadText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        copyToClipboard(scratchpadText, label: "Copied note")
+    }
+
+    public func saveScratchpadToClips() {
+        let trimmed = scratchpadText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let detected = ClipboardIntelligence.detect(scratchpadText)
+        let item = ClipboardItem(
+            content: scratchpadText,
+            kind: detected.kind,
+            language: detected.language,
+            timestamp: Date(),
+            sourceApp: "NotchVault Notes"
+        )
+        insertItem(item)
+        showToast("Saved note to clips")
+    }
+
+    public func clearScratchpad() {
+        scratchpadSaveTask?.cancel()
+        scratchpadSaveTask = nil
+        let targetID = activeNoteID
+        noteRephraseBackups.removeValue(forKey: targetID)
+        if noteRephraseFeedback?.noteID == targetID {
+            noteRephraseFeedback = nil
+        }
+        scratchpadText = ""
+        if let idx = notes.firstIndex(where: { $0.id == targetID }) {
+            notes[idx].content = ""
+            notes[idx].updatedAt = Date()
+        }
+        storage.saveNotes(notes)
+        showToast("Cleared note")
+    }
+
+    public func rephraseActiveNote(style: TextRephraseStyle) async {
+        let targetID = activeNoteID
+        guard let idx = notes.firstIndex(where: { $0.id == targetID }) else { return }
+        let sourceText = notes[idx].content
+        guard !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !rephrasingNoteIDs.contains(targetID) else { return }
+
+        rephrasingNoteIDs.insert(targetID)
+        defer { rephrasingNoteIDs.remove(targetID) }
+
+        let result = await AppleIntelligenceService.shared.rephraseText(
+            sourceText,
+            style: style,
+            language: settings.textPolishLanguage,
+            enabled: settings.enableAppleIntelligence
+        )
+
+        if let reason = result.unavailableReason {
+            setNoteRephraseFeedback(noteID: targetID, message: reason, isError: true)
+            showToast(reason)
+            return
+        }
+
+        let rephrased = result.polishedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard result.didChange, !rephrased.isEmpty else {
+            setNoteRephraseFeedback(noteID: targetID, message: "Already looks good", isError: false)
+            showToast("Already looks good — no changes")
+            return
+        }
+
+        guard let currentIdx = notes.firstIndex(where: { $0.id == targetID }) else { return }
+        noteRephraseBackups[targetID] = notes[currentIdx].content
+        notes[currentIdx].content = rephrased
+        notes[currentIdx].updatedAt = Date()
+        if activeNoteID == targetID {
+            scratchpadText = rephrased
+        }
+        scratchpadSaveTask?.cancel()
+        scratchpadSaveTask = nil
+        storage.saveNotes(notes)
+        setNoteRephraseFeedback(noteID: targetID, message: "Rephrased (\(style.rawValue))", isError: false)
+    }
+
+    public func undoNoteRephrase(for noteID: UUID) {
+        guard let backup = noteRephraseBackups.removeValue(forKey: noteID),
+              let idx = notes.firstIndex(where: { $0.id == noteID }) else {
+            return
+        }
+        notes[idx].content = backup
+        notes[idx].updatedAt = Date()
+        if activeNoteID == noteID {
+            scratchpadText = backup
+        }
+        scratchpadSaveTask?.cancel()
+        scratchpadSaveTask = nil
+        storage.saveNotes(notes)
+        if noteRephraseFeedback?.noteID == noteID {
+            noteRephraseFeedback = nil
+        }
+    }
+
+    private func setNoteRephraseFeedback(noteID: UUID, message: String, isError: Bool) {
+        let feedback = NoteRephraseFeedback(noteID: noteID, message: message, isError: isError)
+        noteRephraseFeedback = feedback
+        noteFeedbackDismissTask?.cancel()
+        noteFeedbackDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard !Task.isCancelled, let self, self.noteRephraseFeedback?.id == feedback.id else { return }
+            self.noteRephraseFeedback = nil
+        }
+    }
+
+    // MARK: - Paste Queue
+    public func togglePasteQueueItem(_ item: ClipboardItem) {
+        guard !item.isVaultSecret else {
+            showToast("Vault secrets cannot be queued")
+            return
+        }
+        if let idx = pasteQueue.firstIndex(where: { $0.itemID == item.id }) {
+            pasteQueue.remove(at: idx)
+            if pasteQueue.isEmpty {
+                pasteQueueCursor = 0
+            } else if idx < pasteQueueCursor {
+                pasteQueueCursor = max(0, pasteQueueCursor - 1)
+            } else if pasteQueueCursor > pasteQueue.count {
+                pasteQueueCursor = pasteQueue.count
+            }
+            showToast("Removed from queue")
+            return
+        }
+        guard pasteQueue.count < 20 else {
+            showToast("Paste Queue limit reached (20)")
+            return
+        }
+        if pasteQueue.isEmpty {
+            pasteQueueCursor = 0
+        }
+        let entry = PasteQueueEntry(
+            itemID: item.id,
+            label: item.kind.shortLabel,
+            preview: item.preview,
+            kind: item.kind
+        )
+        pasteQueue.append(entry)
+        showToast("Queued #\(pasteQueue.count)")
+    }
+
+    public func queuePosition(for itemID: UUID) -> Int? {
+        guard let idx = pasteQueue.firstIndex(where: { $0.itemID == itemID }) else { return nil }
+        return idx + 1
+    }
+
+    @discardableResult
+    public func copyNextFromPasteQueue() -> Bool {
+        guard !pasteQueue.isEmpty else { return false }
+        guard pasteQueueCursor < pasteQueue.count else {
+            showToast("Queue complete · Restart or Clear")
+            return false
+        }
+        while pasteQueueCursor < pasteQueue.count {
+            let entry = pasteQueue[pasteQueueCursor]
+            guard let target = items.first(where: { $0.id == entry.itemID && !$0.isVaultSecret }) else {
+                pasteQueue.remove(at: pasteQueueCursor)
+                continue
+            }
+            copyItem(target)
+            pasteQueueCursor += 1
+            let step = pasteQueueCursor
+            let total = pasteQueue.count
+            let shortPreview = entry.preview.count > 26 ? String(entry.preview.prefix(26)) + "…" : entry.preview
+            if pasteQueueCursor >= total {
+                emitLiveNotchEvent(label: "Done \(step)/\(total)", kind: entry.kind, itemID: entry.itemID)
+                showToast("Queue \(step)/\(total) · last item copied")
+            } else {
+                emitLiveNotchEvent(label: "Queue \(step)/\(total)", kind: entry.kind, itemID: entry.itemID)
+                showToast("Queue \(step)/\(total) · \(shortPreview)")
+            }
+            return true
+        }
+        pasteQueueCursor = min(pasteQueueCursor, pasteQueue.count)
+        return false
+    }
+
+    public func resetPasteQueue() {
+        pasteQueueCursor = 0
+        if !pasteQueue.isEmpty {
+            showToast("Queue reset to #1")
+        }
+    }
+
+    public func clearPasteQueue() {
+        pasteQueue = []
+        pasteQueueCursor = 0
+    }
+
+    /// Appends an item to the Paste Queue without toggling it off if already present.
+    /// Returns the 1-based queue position, or nil if the item cannot be queued.
+    @discardableResult
+    private func enqueueItemInPasteQueue(_ item: ClipboardItem) -> Int? {
+        guard !item.isVaultSecret else { return nil }
+        if let existingIdx = pasteQueue.firstIndex(where: { $0.itemID == item.id }) {
+            return existingIdx + 1
+        }
+        guard pasteQueue.count < 20 else {
+            showToast("Paste Queue limit reached (20)")
+            return nil
+        }
+        if pasteQueue.isEmpty {
+            pasteQueueCursor = 0
+        }
+        let entry = PasteQueueEntry(
+            itemID: item.id,
+            label: item.kind.shortLabel,
+            preview: item.preview,
+            kind: item.kind
+        )
+        pasteQueue.append(entry)
+        return pasteQueue.count
+    }
+
+    /// Rephrases an item on-device via Apple Intelligence, saves the result as a new clip
+    /// (preserving the original), and automatically adds it to the Paste Queue.
+    /// If the queue was empty, copies the rephrased text immediately so ⌘V pastes #1 right away
+    /// and sets cursor to 1 so subsequent rephrased items advance cleanly via ⌥⌘V.
+    @discardableResult
+    public func rephraseAndQueueItem(
+        _ item: ClipboardItem,
+        style: TextRephraseStyle = .clear
+    ) async -> ClipboardItem? {
+        guard !item.isVaultSecret,
+              item.kind != .image,
+              item.kind != .fileReference else {
+            showToast("Cannot rephrase this item type")
+            return nil
+        }
+        let sourceText = item.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sourceText.isEmpty else {
+            showToast("Nothing to rephrase")
+            return nil
+        }
+        guard !rephrasingItemIDs.contains(item.id) else { return nil }
+
+        rephrasingItemIDs.insert(item.id)
+        defer { rephrasingItemIDs.remove(item.id) }
+
+        let result = await AppleIntelligenceService.shared.rephraseText(
+            item.content,
+            style: style,
+            language: settings.textPolishLanguage,
+            enabled: settings.enableAppleIntelligence
+        )
+
+        if let reason = result.unavailableReason {
+            showToast(reason)
+            emitLiveNotchEvent(label: reason, kind: item.kind, itemID: item.id)
+            return nil
+        }
+
+        let rephrased = result.polishedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard result.didChange, !rephrased.isEmpty else {
+            showToast("Already looks good — no changes")
+            emitLiveNotchEvent(label: "No changes needed", kind: item.kind, itemID: item.id)
+            return nil
+        }
+
+        let wasQueueEmpty = pasteQueue.isEmpty
+        let newItem = ClipboardItem(
+            content: rephrased,
+            kind: item.kind,
+            language: item.language,
+            timestamp: Date(),
+            sourceApp: "Rephrase (\(style.rawValue))",
+            sourceBundleID: nil,
+            isPinned: false,
+            isSensitive: false,
+            collectionID: item.collectionID,
+            tags: ["rephrased", style.rawValue.lowercased()],
+            originalContent: item.content,
+            polishedContent: rephrased
+        )
+        items.insert(newItem, at: 0)
+        applyRetentionAndLimit()
+        storage.saveHistory(items)
+
+        let position = enqueueItemInPasteQueue(newItem)
+        if wasQueueEmpty {
+            copyToClipboard(rephrased, label: "Rephrased & ready (⌘V)")
+            lastActiveClipboardItem = (newItem.id, lastChangeCount)
+            pasteQueueCursor = 1
+            emitLiveNotchEvent(label: "Rephrased · #1 Ready", kind: newItem.kind, itemID: newItem.id)
+        } else if let position {
+            showToast("Rephrased & queued #\(position) (⌥⌘V)")
+            emitLiveNotchEvent(label: "Rephrased · Queued #\(position)", kind: newItem.kind, itemID: newItem.id)
+        } else {
+            copyToClipboard(rephrased, label: "Rephrased (queue full)")
+            emitLiveNotchEvent(label: "Rephrased", kind: newItem.kind, itemID: newItem.id)
+        }
+        return newItem
+    }
+
+    private func removeItemsFromPasteQueue(_ ids: Set<UUID>) {
+        guard !pasteQueue.isEmpty, !ids.isEmpty else { return }
+        var removedBeforeCursor = 0
+        var kept: [PasteQueueEntry] = []
+        kept.reserveCapacity(pasteQueue.count)
+        for (idx, entry) in pasteQueue.enumerated() {
+            if ids.contains(entry.itemID) {
+                if idx < pasteQueueCursor {
+                    removedBeforeCursor += 1
+                }
+            } else {
+                kept.append(entry)
+            }
+        }
+        pasteQueue = kept
+        pasteQueueCursor = min(max(0, pasteQueueCursor - removedBeforeCursor), pasteQueue.count)
+    }
+
+    // MARK: - Self-Destruct Burn Clips
+    public func setBurnTimer(for item: ClipboardItem, duration: BurnDuration?) {
+        guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[idx].expiresAt = duration.map { Date().addingTimeInterval(TimeInterval($0.rawValue)) }
+        storage.saveHistory(items)
+        syncBurnExpiryTimer()
+        if let duration {
+            showToast("Auto-clears in \(duration.shortLabel)")
+        } else {
+            showToast("Burn timer cleared")
+        }
+    }
+
+    private func syncBurnExpiryTimer() {
+        let hasBurnClips = items.contains { $0.expiresAt != nil }
+        if hasBurnClips {
+            guard burnExpiryTimer == nil else { return }
+            let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.pruneExpiredBurnClips()
+                }
+            }
+            timer.tolerance = 0.1
+            RunLoop.main.add(timer, forMode: .common)
+            burnExpiryTimer = timer
+        } else {
+            burnExpiryTimer?.invalidate()
+            burnExpiryTimer = nil
+        }
+    }
+
+    private func pruneExpiredBurnClips(silent: Bool = false) {
+        let now = Date()
+        let expired = items.filter { $0.isExpired(relativeTo: now) }
+        guard !expired.isEmpty else {
+            syncBurnExpiryTimer()
+            return
+        }
+        let expiredIDs = Set(expired.map(\.id))
+        if !silent {
+            _ = clearPasteboardIfMatching(anyOf: expired)
+        }
+        items.removeAll { expiredIDs.contains($0.id) }
+        deletingItemIDs.subtract(expiredIDs)
+        removeItemsFromPasteQueue(expiredIDs)
+        var removedImage = false
+        for item in expired {
+            ocrCache.removeValue(forKey: item.id)
+            if let fileName = item.imageFileName,
+               !items.contains(where: { $0.imageFileName == fileName }),
+               !trayItems.contains(where: { $0.imageFileName == fileName }) {
+                imageCache.removeValue(forKey: fileName)
+                storage.deleteImage(fileName: fileName)
+                removedImage = true
+            }
+        }
+        if let current = selectedItemID, expiredIDs.contains(current) {
+            selectedItemID = workspaceItems.first?.id
+        }
+        storage.saveHistory(items)
+        if removedImage && !silent {
+            refreshStorageUsage()
+        }
+        syncBurnExpiryTimer()
+        if !silent {
+            emitLiveNotchEvent(
+                label: expired.count == 1 ? "Burned" : "Burned \(expired.count)",
+                kind: expired.first?.kind ?? .plainText
+            )
+            showToast(expired.count == 1 ? "Burned clip expired" : "\(expired.count) burned clips expired")
+        }
+    }
+
+    // MARK: - On-Device Image OCR
+    @discardableResult
+    public func extractAndCopyOCR(for item: ClipboardItem) async -> String? {
+        guard item.kind == .image else { return nil }
+        if let cached = ocrCache[item.id] {
+            copyToClipboard(cached, label: "OCR copied · \(cached.count) chars")
+            emitLiveNotchEvent(label: "OCR", kind: .plainText, itemID: item.id)
+            return cached
+        }
+        guard !ocrInProgressIDs.contains(item.id) else { return nil }
+        guard let image = loadImage(for: item) else {
+            showToast("Image file unavailable")
+            return nil
+        }
+        ocrInProgressIDs.insert(item.id)
+        defer { ocrInProgressIDs.remove(item.id) }
+        guard let text = await ClipMediaHelpers.extractText(from: image), !text.isEmpty else {
+            showToast("No text detected")
+            return nil
+        }
+        ocrCache[item.id] = text
+        copyToClipboard(text, label: "OCR copied · \(text.count) chars")
+        emitLiveNotchEvent(label: "OCR", kind: .plainText, itemID: item.id)
+        return text
+    }
+
     private func bumpCopyCount(_ id: UUID) {
         if let idx = items.firstIndex(where: { $0.id == id }) {
             items[idx].copyCount = (items[idx].copyCount ?? 0) + 1
@@ -1593,10 +2327,12 @@ public final class ClipboardStore: ObservableObject {
         let performRemoval: @MainActor (Animation?) -> Void = { [weak self] collapseAnimation in
             guard let self else { return }
             let nextSelectedID = self.nextSelectionAfterDeleting(item)
-            if let img = item.imageFileName {
+            if let img = item.imageFileName, !self.trayItems.contains(where: { $0.imageFileName == img }) {
                 self.imageCache.removeValue(forKey: img)
                 self.storage.deleteImage(fileName: img)
             }
+            self.ocrCache.removeValue(forKey: item.id)
+            self.removeItemsFromPasteQueue([item.id])
             let applyRemoval = {
                 self.deletingItemIDs.remove(item.id)
                 self.items.removeAll { $0.id == item.id }
@@ -1611,6 +2347,7 @@ public final class ClipboardStore: ObservableObject {
             } else {
                 applyRemoval()
             }
+            self.syncBurnExpiryTimer()
             self.storage.saveHistory(self.items)
             self.showToast(clearedClipboard ? "Deleted item & cleared clipboard" : "Deleted item")
             if item.imageFileName != nil {
@@ -1749,12 +2486,14 @@ public final class ClipboardStore: ObservableObject {
             let removeIDs = Set(matching.map(\.id))
             var removedImage = false
             for item in matching {
-                if let img = item.imageFileName {
+                self.ocrCache.removeValue(forKey: item.id)
+                if let img = item.imageFileName, !self.trayItems.contains(where: { $0.imageFileName == img }) {
                     self.imageCache.removeValue(forKey: img)
                     self.storage.deleteImage(fileName: img)
                     removedImage = true
                 }
             }
+            self.removeItemsFromPasteQueue(removeIDs)
             let applyRemoval = {
                 self.deletingItemIDs.subtract(removeIDs)
                 self.items.removeAll { removeIDs.contains($0.id) }
@@ -1769,6 +2508,7 @@ public final class ClipboardStore: ObservableObject {
             } else {
                 applyRemoval()
             }
+            self.syncBurnExpiryTimer()
             self.storage.saveHistory(self.items)
             let base = matching.count == 1 ? "Deleted item" : "Deleted \(matching.count) items"
             self.showToast(clearedClipboard ? "\(base) & cleared clipboard" : base)
@@ -1834,16 +2574,19 @@ public final class ClipboardStore: ObservableObject {
         let performClear: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             for item in toRemove {
-                if let img = item.imageFileName {
+                self.ocrCache.removeValue(forKey: item.id)
+                if let img = item.imageFileName, !self.trayItems.contains(where: { $0.imageFileName == img }) {
                     self.imageCache.removeValue(forKey: img)
                     self.storage.deleteImage(fileName: img)
                 }
             }
+            self.removeItemsFromPasteQueue(removeIDs)
             withAnimation(self.settings.reduceMotionOverride ? .easeOut(duration: 0.14) : NotchVaultMotion.vanishCollapse) {
                 self.deletingItemIDs.subtract(removeIDs)
                 self.items.removeAll { removeIDs.contains($0.id) }
                 self.selectedItemID = self.items.first?.id
             }
+            self.syncBurnExpiryTimer()
             self.storage.saveHistory(self.items)
             let base = keepPinned ? "Cleared unpinned history" : "Cleared all history"
             self.showToast(clearedClipboard ? "\(base) & cleared clipboard" : base)
@@ -1870,6 +2613,25 @@ public final class ClipboardStore: ObservableObject {
         _ = clearPasteboardIfMatching(anyOf: items)
 
         imageCache.removeAll()
+        ocrCache.removeAll()
+        ocrInProgressIDs.removeAll()
+        rephrasingItemIDs.removeAll()
+        burnExpiryTimer?.invalidate()
+        burnExpiryTimer = nil
+        scratchpadSaveTask?.cancel()
+        scratchpadSaveTask = nil
+        noteFeedbackDismissTask?.cancel()
+        noteFeedbackDismissTask = nil
+        trayItems.removeAll()
+        let emptyNote = ScratchpadNote()
+        notes = [emptyNote]
+        activeNoteID = emptyNote.id
+        scratchpadText = ""
+        rephrasingNoteIDs.removeAll()
+        noteRephraseBackups.removeAll()
+        noteRephraseFeedback = nil
+        pasteQueue.removeAll()
+        pasteQueueCursor = 0
         deletingItemIDs.removeAll()
         polishingItemIDs.removeAll()
         activePolishRequestID = nil
@@ -2057,70 +2819,5 @@ public final class ClipboardStore: ObservableObject {
                 }
             }
         }
-    }
-
-    private static func seedDemoItems() -> [ClipboardItem] {
-        [
-            ClipboardItem(
-                content: "{\n  \"project\": \"NotchVault\",\n  \"version\": \"1.1.0\",\n  \"design\": \"Liquid Glass\",\n  \"features\": [\"notch\", \"vault\", \"polish\", \"files\", \"images\", \"jwt\", \"sql\"],\n  \"localFirst\": true\n}",
-                kind: .json,
-                language: "json",
-                timestamp: Date().addingTimeInterval(-35),
-                sourceApp: "VS Code",
-                isPinned: true,
-                copyCount: 4
-            ),
-            ClipboardItem(
-                content: "SELECT id, email, plan, created_at FROM users WHERE status = 'active' ORDER BY created_at DESC LIMIT 20;",
-                kind: .sql,
-                language: "sql",
-                timestamp: Date().addingTimeInterval(-190),
-                sourceApp: "DataGrip",
-                copyCount: 2
-            ),
-            ClipboardItem(
-                content: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkZXZfOTk4MSIsIm5hbWUiOiJTdW5ueSIsInJvbGUiOiJhcmNoaXRlY3QiLCJpYXQiOjE3MzUxMDAwMDAsImV4cCI6MTg5MzQ1NjAwMH0.signature_placeholder_notchvault",
-                kind: .jwt,
-                language: "json",
-                timestamp: Date().addingTimeInterval(-420),
-                sourceApp: "Postman"
-            ),
-            ClipboardItem(
-                content: "https://developer.apple.com/documentation/swiftui/view/rotation3deffect(_:axis:anchor:anchorz:perspective:)?utm_source=notchvault&tab=overview",
-                kind: .url,
-                timestamp: Date().addingTimeInterval(-880),
-                sourceApp: "Safari"
-            ),
-            ClipboardItem(
-                content: "#0A84FF",
-                kind: .hexColor,
-                timestamp: Date().addingTimeInterval(-1350),
-                sourceApp: "Figma"
-            ),
-            ClipboardItem(
-                content: "git rebase -i HEAD~5 && git push --force-with-lease",
-                kind: .shell,
-                language: "bash",
-                timestamp: Date().addingTimeInterval(-2100),
-                sourceApp: "Terminal",
-                isPinned: true,
-                isSnippet: true,
-                snippetTitle: "Safe Force Push after Rebase",
-                copyCount: 7
-            ),
-            ClipboardItem(
-                content: "struct LiquidCard<Content: View>: View {\n    var body: some View {\n        content.glassEffect(.regular.interactive())\n    }\n}",
-                kind: .code,
-                language: "swift",
-                timestamp: Date().addingTimeInterval(-2900),
-                sourceApp: "Xcode"
-            ),
-            ClipboardItem(
-                content: "1735100000",
-                kind: .timestamp,
-                timestamp: Date().addingTimeInterval(-3600),
-                sourceApp: "iTerm2"
-            )
-        ]
     }
 }

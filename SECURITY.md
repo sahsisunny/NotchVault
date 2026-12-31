@@ -23,4 +23,4 @@ If you discover a security issue, please avoid opening a public issue containing
 
 | Version | Supported |
 | ------- | --------- |
-| 1.0.x   | Yes       |
+| 1.2.x   | Yes       |

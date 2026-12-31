@@ -80,6 +80,9 @@ public final class ClipboardStorage: @unchecked Sendable {
     private let fileURL: URL
     private let collectionsURL: URL
     private let settingsURL: URL
+    private let trayURL: URL
+    private let scratchpadURL: URL
+    private let notesURL: URL
     private let queue = DispatchQueue(label: "com.notchvault.storage", qos: .utility)
     private let errorLock = NSLock()
     private var _lastError: String?
@@ -108,6 +111,9 @@ public final class ClipboardStorage: @unchecked Sendable {
         self.fileURL = baseDir.appendingPathComponent("history.json")
         self.collectionsURL = baseDir.appendingPathComponent("collections.json")
         self.settingsURL = baseDir.appendingPathComponent("settings.json")
+        self.trayURL = baseDir.appendingPathComponent("tray.json")
+        self.scratchpadURL = baseDir.appendingPathComponent("scratchpad.txt")
+        self.notesURL = baseDir.appendingPathComponent("notes.json")
     }
 
     private static func makeEncoder() -> JSONEncoder {
@@ -262,6 +268,89 @@ public final class ClipboardStorage: @unchecked Sendable {
         queue.async { [settingsURL] in
             guard let data = try? JSONEncoder().encode(settings) else { return }
             try? data.write(to: settingsURL, options: .atomic)
+        }
+    }
+
+    /// Waits for all queued background writes to finish before process exit.
+    public func flush() {
+        queue.sync {}
+    }
+
+    // MARK: - Shelf Tray & Scratchpad
+    public func loadTray() -> [TrayItem] {
+        queue.sync { [trayURL] in
+            guard FileManager.default.fileExists(atPath: trayURL.path),
+                  let data = try? Data(contentsOf: trayURL) else {
+                return []
+            }
+            guard let decoded = try? Self.makeDecoder().decode([TrayItem].self, from: data) else {
+                _ = backupCorruptFile(at: trayURL, prefix: "tray")
+                return []
+            }
+            return decoded
+        }
+    }
+
+    public func saveTray(_ items: [TrayItem]) {
+        queue.async { [weak self, trayURL] in
+            do {
+                let data = try Self.makeEncoder().encode(items)
+                try data.write(to: trayURL, options: .atomic)
+            } catch {
+                self?.lastError = "Could not save tray items: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    public func loadScratchpad() -> String {
+        queue.sync { [scratchpadURL] in
+            guard FileManager.default.fileExists(atPath: scratchpadURL.path),
+                  let text = try? String(contentsOf: scratchpadURL, encoding: .utf8) else {
+                return ""
+            }
+            return text
+        }
+    }
+
+    public func saveScratchpad(_ text: String) {
+        queue.async { [weak self, scratchpadURL] in
+            do {
+                guard let data = text.data(using: .utf8) else { return }
+                try data.write(to: scratchpadURL, options: .atomic)
+            } catch {
+                self?.lastError = "Could not save scratchpad: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    public func loadNotes() -> [ScratchpadNote] {
+        queue.sync { [weak self, notesURL, scratchpadURL] in
+            let fm = FileManager.default
+            if fm.fileExists(atPath: notesURL.path),
+               let data = try? Data(contentsOf: notesURL) {
+                if let decoded = try? Self.makeDecoder().decode([ScratchpadNote].self, from: data),
+                   !decoded.isEmpty {
+                    return decoded
+                }
+                _ = self?.backupCorruptFile(at: notesURL, prefix: "notes")
+            }
+            if fm.fileExists(atPath: scratchpadURL.path),
+               let legacy = try? String(contentsOf: scratchpadURL, encoding: .utf8),
+               !legacy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return [ScratchpadNote(content: legacy)]
+            }
+            return [ScratchpadNote()]
+        }
+    }
+
+    public func saveNotes(_ notes: [ScratchpadNote]) {
+        queue.async { [weak self, notesURL] in
+            do {
+                let data = try Self.makeEncoder().encode(notes)
+                try data.write(to: notesURL, options: .atomic)
+            } catch {
+                self?.lastError = "Could not save notes: \(error.localizedDescription)"
+            }
         }
     }
 

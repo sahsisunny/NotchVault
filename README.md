@@ -2,11 +2,12 @@
 
 A local-first, native macOS clipboard manager and AES-256-GCM encrypted secrets vault built around the MacBook notch.
 
-**Version:** `1.1.0` · **License:** [MIT](LICENSE) · **Dependencies:** Zero third-party dependencies · **Website:** [notchvault.sunnysahsi.com](https://notchvault.sunnysahsi.com) · **Demos:** [Trailer & Walkthrough](https://notchvault.sunnysahsi.com/#videos) · **Repo:** [github.com/sahsisunny/NotchVault](https://github.com/sahsisunny/NotchVault)
+**Version:** `1.2.0` · **License:** [MIT](LICENSE) · **Dependencies:** Zero third-party dependencies · **Website:** [notchvault.sunnysahsi.com](https://notchvault.sunnysahsi.com) · **Demos:** [Trailer & Walkthrough](https://notchvault.sunnysahsi.com/#videos) · **Repo:** [github.com/sahsisunny/NotchVault](https://github.com/sahsisunny/NotchVault)
 
 ## Highlights
 
-- **MacBook Notch Shelf** — Compact shelf tucked beneath the notch with 5 dimension presets (`Mini` to `Wide`), independent light/dark theme, and customizable quick actions.
+- **MacBook Notch Shelf** — Compact shelf tucked beneath the notch with **Recent**, **Pinned**, **Vault**, **Tray** (drag-and-drop file parking), and **Notes** (multiple notes with bullet/numbered lists & inline on-device rephrase) tabs, 5 dimension presets (`Mini` to `Wide`), independent light/dark theme, inline search, and `⌘1–⌘9` quick copy.
+- **Paste Queue (`⌥⌘V`), Quick Transforms & Burn Clips** — Queue up to 20 clips for sequential pasting, open one-click format/color/case transforms and **Rephrase & Auto-Queue** right from any notch row, trigger contextual copy-banner action chips, and set `30s`–`15m` self-destructing burn timers.
 - **Optional Animations (Off by Default)** — Dedicated **Animations** tab in Settings combining Reduce Animation with optional Copy Capture, Notch Opening, and Deletion animations (`None` by default).
 - **In-App Auto-Updates** — Built-in zero-dependency updater in **About** and the menu bar backed by GitHub Releases with SHA-256 and code signature verification, readable What's New release notes, and automatic relaunch.
 - **Encrypted Secrets Vault** — Automatically detects passwords, API keys, and tokens, encrypts them with **AES-256-GCM** using a 256-bit key stored in macOS Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`), masks previews, supports inline renaming with 40+ brand provider icons, and gates reveal with Touch ID / device authentication.
@@ -43,8 +44,8 @@ swift build
 To publish a GitHub Release automatically (ad-hoc signed, **no Apple Developer account required**):
 
 ```bash
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 You can also trigger the `Release` workflow manually from the **Actions** tab on GitHub. It runs tests, builds the release `.app`, packages both `.dmg` and `.zip` plus `SHA256SUMS.txt`, and publishes them to GitHub Releases.

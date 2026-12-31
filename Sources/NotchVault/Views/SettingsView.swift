@@ -120,8 +120,7 @@ public struct SettingsView: View {
                 shortcutRecorder.stop()
             }
             if newTab != .notch && store.isPreviewingNotchSize {
-                store.isPreviewingNotchSize = false
-                store.isNotchExpanded = false
+                store.endNotchSizePreview()
             }
             if newTab != .animations {
                 deletePreviewTask?.cancel()
@@ -133,10 +132,7 @@ public struct SettingsView: View {
         }
         .onDisappear {
             shortcutRecorder.stop()
-            if store.isPreviewingNotchSize {
-                store.isPreviewingNotchSize = false
-                store.isNotchExpanded = false
-            }
+            store.endNotchSizePreview()
         }
         .alert("Factory Reset NotchVault?", isPresented: $showFactoryResetAlert) {
             Button("Cancel", role: .cancel) {}
@@ -788,13 +784,12 @@ public struct SettingsView: View {
                     HStack(alignment: .center, spacing: 12) {
                         cardHeader(
                             title: "Notch Dimensions",
-                            subtitle: "Pick a preset or fine-tune the width and height with a live transparent outline."
+                            subtitle: "Pick a preset or fine-tune width and height. Changes save automatically."
                         )
                         Spacer()
                         Button {
                             if store.isPreviewingNotchSize {
-                                store.isPreviewingNotchSize = false
-                                store.isNotchExpanded = false
+                                store.endNotchSizePreview()
                             } else {
                                 store.isPreviewingNotchSize = true
                                 store.isNotchExpanded = true
@@ -876,6 +871,7 @@ public struct SettingsView: View {
                     .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(cardBorder.opacity(0.7), lineWidth: 0.65))
                 }
             }
+            .background(NotchDimensionsCardAnchorView(store: store))
 
             // Card 2: Independent Notch Theme
             cardContainer {
@@ -4173,5 +4169,44 @@ private final class ShortcutRecorderController: ObservableObject {
             return nil
         }
         return raw.uppercased()
+    }
+}
+
+/// Non-hit-testing AppKit anchor exposing the Notch Dimensions card's live window bounds
+/// so outside-click dismissal can ignore clicks inside its own controls.
+private final class NonHitTestingAnchorView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct NotchDimensionsCardAnchorView: NSViewRepresentable {
+    let store: ClipboardStore
+
+    final class Coordinator {
+        weak var store: ClipboardStore?
+        init(store: ClipboardStore) { self.store = store }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(store: store)
+    }
+
+    func makeNSView(context: Context) -> NonHitTestingAnchorView {
+        let view = NonHitTestingAnchorView()
+        context.coordinator.store = store
+        store.notchDimensionsAnchorView = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NonHitTestingAnchorView, context: Context) {
+        context.coordinator.store = store
+        if store.notchDimensionsAnchorView !== nsView {
+            store.notchDimensionsAnchorView = nsView
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NonHitTestingAnchorView, coordinator: Coordinator) {
+        if coordinator.store?.notchDimensionsAnchorView === nsView {
+            coordinator.store?.notchDimensionsAnchorView = nil
+        }
     }
 }

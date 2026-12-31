@@ -1,5 +1,5 @@
-export const APP_VERSION = "1.1.0";
-export const RELEASE_DATE = "2026-12-26";
+export const APP_VERSION = "1.2.0";
+export const RELEASE_DATE = "2026-12-31";
 export const CREATOR_NAME = "Sunny Sahsi";
 export const CREATOR_URL = "https://sunnysahsi.com";
 export const CONTACT_EMAIL = "sahsisunny@gmail.com";

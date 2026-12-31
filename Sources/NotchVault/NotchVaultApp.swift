@@ -39,10 +39,29 @@ final class PassThroughNotchHostingView<Content: View>: NSHostingView<Content> {
     var isPreviewingSize: Bool = false
 }
 
+/// Flipped, clipping root container that keeps `PassThroughNotchHostingView` pinned at a constant
+/// `(0, 0, panelWidth, panelHeight)` frame even while the backing `NSPanel` collapses to menu-bar height.
+/// This eliminates horizontal/vertical origin jumps and SwiftUI layout-centering animations on reveal.
+final class NotchCanvasContainerView: NSView {
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        for subview in subviews.reversed() {
+            if let hit = subview.hitTest(local) {
+                return hit
+            }
+        }
+        return nil
+    }
+}
+
 /// Floating NSPanel that accepts keyboard input (e.g. Quick Search TextField)
 /// WITHOUT activating the entire app or pulling the Workspace window forward.
 final class KeyablePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    var allowsKeyStatus: Bool = true
+    override var canBecomeKey: Bool { allowsKeyStatus }
     override var canBecomeMain: Bool { false }
 }
 
@@ -69,11 +88,14 @@ private enum EventMonitorHelper {
         }
     }
 
-    static func addLocalKeyDownMonitor(_ handler: @escaping @MainActor (UInt16) -> Bool) -> Any? {
+    static func addLocalKeyDownMonitor(_ handler: @escaping @MainActor (UInt16, NSEvent.ModifierFlags) -> Bool) -> Any? {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard Thread.isMainThread else { return event }
             let keyCode = event.keyCode
-            guard keyCode == 53, Thread.isMainThread else { return event }
-            let handled = MainActor.assumeIsolated { handler(keyCode) }
+            let rawFlags = event.modifierFlags.rawValue
+            let handled = MainActor.assumeIsolated {
+                handler(keyCode, NSEvent.ModifierFlags(rawValue: rawFlags))
+            }
             return handled ? nil : event
         }
     }
@@ -102,10 +124,11 @@ private enum EventMonitorHelper {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let store = ClipboardStore()
     private let notchHoverState = NotchHoverState()
+    private let notchInteraction = NotchInteractionState()
     private let shortcuts = GlobalShortcutManager()
     private var cancellables = Set<AnyCancellable>()
     private var workspaceWindow: NSWindow?
-    private var notchPanel: NSPanel?
+    private var notchPanel: KeyablePanel?
     private var notchHostingView: PassThroughNotchHostingView<NotchPanelView>?
     private var quickPopupPanel: KeyablePanel?
     private var statusItem: NSStatusItem?
@@ -135,6 +158,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private let panelWidth: CGFloat = 720
     private let panelHeight: CGFloat = 580
+
+    private static let commandDigitRowMap: [UInt16: Int] = [
+        18: 0, // 1
+        19: 1, // 2
+        20: 2, // 3
+        21: 3, // 4
+        23: 4, // 5
+        22: 5, // 6
+        26: 6, // 7
+        28: 7, // 8
+        25: 8  // 9
+    ]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Apply the new NotchVault icon to the Dock, App Switcher, dialogs, and About panel
@@ -188,7 +223,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         titlebarAligner?.invalidate()
         titlebarAligner = nil
         store.stopMonitoring()
+        store.flushPendingScratchpadSave()
+        store.storage.flush()
         store.onShortcutsChanged = nil
+        store.onWillShowLiveNotchEvent = nil
+        notchInteraction.onRequestPanelKeyFocus = nil
+        notchInteraction.onResignPanelKeyFocus = nil
         shortcuts.unregisterAll()
         if let m = globalClickMonitor { NSEvent.removeMonitor(m) }
         if let m = localClickMonitor { NSEvent.removeMonitor(m) }
@@ -210,10 +250,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if self.store.isNotchExpanded, let panel = self.notchPanel, let hosting = self.notchHostingView {
+                    if self.store.isPreviewingNotchSize {
+                        if !self.isClickInsideNotchDimensionsCard(screenPoint: screenPoint, clickedWindowNumber: clickedWindowNumber) {
+                            self.store.endNotchSizePreview()
+                        }
+                    } else if self.store.isNotchExpanded,
+                              !self.notchInteraction.isInteractionLocked,
+                              !self.isWindowOwnedByNotchPanel(clickedWindowNumber),
+                              let panel = self.notchPanel,
+                              let hosting = self.notchHostingView {
                         let windowPoint = panel.convertPoint(fromScreen: screenPoint)
                         let viewPoint = hosting.convert(windowPoint, from: nil)
-                        if !hosting.activeNotchRect.contains(viewPoint) && !self.store.isPreviewingNotchSize {
+                        if !hosting.activeNotchRect.contains(viewPoint) {
                             let isInstant = self.store.settings.reduceMotionOverride || self.store.settings.notchOpenAnimationStyle == .none
                             if isInstant {
                                 self.store.isNotchExpanded = false
@@ -277,7 +325,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    private func isClickInsideNotchDimensionsCard(screenPoint: NSPoint, clickedWindowNumber: Int?) -> Bool {
+        guard let clickedWindowNumber,
+              let anchorView = store.notchDimensionsAnchorView,
+              let window = anchorView.window,
+              window.isVisible,
+              window.windowNumber == clickedWindowNumber,
+              !anchorView.isHiddenOrHasHiddenAncestor else {
+            return false
+        }
+        let windowPoint = window.convertPoint(fromScreen: screenPoint)
+        let visibleRectInWindow = anchorView.convert(anchorView.visibleRect, to: nil)
+        return visibleRectInWindow.contains(windowPoint)
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === workspaceWindow else { return }
+        store.endNotchSizePreview()
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        store.endNotchSizePreview()
         workspaceActivationTask?.cancel()
         workspaceActivationTask = nil
         sender.orderOut(nil)
@@ -636,10 +704,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSScreen.main ?? NSScreen.screens.first
     }
 
+    private func isWindowOwnedByNotchPanel(_ windowNumber: Int?) -> Bool {
+        guard let windowNumber,
+              windowNumber != 0,
+              let panel = notchPanel,
+              let clickedWindow = NSApp.window(withWindowNumber: windowNumber) else {
+            return false
+        }
+        var current: NSWindow? = clickedWindow
+        while let candidate = current {
+            if candidate === panel {
+                return true
+            }
+            current = candidate.parent ?? candidate.sheetParent
+        }
+        return false
+    }
+
     private func makeNotchRootView(geometry: NotchGeometry) -> NotchPanelView {
         NotchPanelView(
             store: store,
             hoverState: notchHoverState,
+            interaction: notchInteraction,
             geometry: geometry,
             onOpenWorkspace: { [weak self] in self?.openWorkspace() },
             onOpenQuickPopup: { [weak self] in self?.toggleQuickPopup() },
@@ -656,6 +742,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             || store.polishBanner != nil
             || notchHoverState.isPointerInside
             || isNotchShellExpanded
+            || notchInteraction.isDropTargeted
+            || notchInteraction.isInteractionLocked
     }
 
     private func collapsedNotchSize(for geometry: NotchGeometry) -> CGSize {
@@ -701,6 +789,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func setNotchPanelCanvasMode(full: Bool) {
+        guard isNotchPanelUsingFullCanvas != full else { return }
         isNotchPanelUsingFullCanvas = full
         repositionNotchPanel()
     }
@@ -744,23 +833,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let collapsedSize = collapsedNotchSize(for: geometry)
         let hosting = PassThroughNotchHostingView(rootView: makeNotchRootView(geometry: geometry))
         hosting.activeRectInViewTopCenter = collapsedSize
+        hosting.sizingOptions = []
+        hosting.autoresizingMask = []
+        hosting.frame = NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight)
 
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: collapsedSize.width, height: collapsedSize.height),
+        let container = NotchCanvasContainerView(
+            frame: NSRect(x: 0, y: 0, width: panelWidth, height: geometry.notchHeight)
+        )
+        container.clipsToBounds = true
+        container.wantsLayer = true
+        container.layer?.masksToBounds = true
+        container.addSubview(hosting)
+
+        let panel = KeyablePanel(
+            contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: geometry.notchHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
+        panel.allowsKeyStatus = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
         panel.sharingType = currentSharingType
-        panel.contentView = hosting
+        panel.contentView = container
 
         self.notchPanel = panel
         self.notchHostingView = hosting
+        notchInteraction.onRequestPanelKeyFocus = { [weak self] in
+            guard let self, let panel = self.notchPanel, self.store.isNotchExpanded else { return }
+            panel.allowsKeyStatus = true
+            panel.makeKey()
+        }
+        notchInteraction.onResignPanelKeyFocus = { [weak self] in
+            guard let self, let panel = self.notchPanel else { return }
+            panel.makeFirstResponder(nil)
+            if panel.isKeyWindow {
+                panel.resignKey()
+            }
+            panel.allowsKeyStatus = self.store.isNotchExpanded
+        }
         isNotchPanelUsingFullCanvas = false
         repositionNotchPanel()
 
@@ -773,17 +887,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let panel = notchPanel, let screen = preferredNotchScreen() else { return }
         let frame = screen.frame
         let geometry = lastNotchGeometry ?? NotchGeometry.detect(for: screen)
-        let targetSize = isNotchPanelUsingFullCanvas
-            ? CGSize(width: panelWidth, height: panelHeight)
-            : collapsedNotchSize(for: geometry)
-        let x = frame.midX - (targetSize.width / 2)
+        // Keep panel width and x-origin constant at all times; only height grows below the menu bar
+        // so the hosting view's SwiftUI coordinate system never shifts horizontally on capture/hover/open.
+        let targetSize = CGSize(
+            width: panelWidth,
+            height: isNotchPanelUsingFullCanvas ? panelHeight : geometry.notchHeight
+        )
+        let x = frame.midX - (panelWidth / 2)
         // Flush with the exact top edge of the physical MacBook screen (0pt gap)
         let y = frame.maxY - targetSize.height
         let targetFrame = NSRect(x: x, y: y, width: targetSize.width, height: targetSize.height)
-        if panel.frame != targetFrame {
+        let expectedHostingFrame = NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight)
+        if panel.frame != targetFrame || notchHostingView?.frame != expectedHostingFrame {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            panel.setFrame(targetFrame, display: true)
+            if notchHostingView?.frame != expectedHostingFrame {
+                notchHostingView?.frame = expectedHostingFrame
+            }
+            if panel.frame != targetFrame {
+                panel.setFrame(targetFrame, display: true)
+            }
             CATransaction.commit()
         }
     }
@@ -834,19 +957,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         store.onShortcutsChanged = { [weak self] quick, workspace, polish in
             self?.applyGlobalShortcuts(quickPopup: quick, workspace: workspace, polishText: polish)
         }
+        store.onWillShowLiveNotchEvent = { [weak self] in
+            guard let self else { return }
+            self.notchPanelShrinkTask?.cancel()
+            self.notchPanelShrinkTask = nil
+            self.setNotchPanelCanvasMode(full: true)
+        }
         applyGlobalShortcuts(
             quickPopup: store.settings.quickPopupShortcut,
             workspace: store.settings.workspaceShortcut,
             polishText: store.settings.polishTextShortcut
         )
 
-        // Also keep a local monitor for Esc closing the Quick Popup when focused
-        localKeyMonitor = EventMonitorHelper.addLocalKeyDownMonitor { [weak self] keyCode in
+        // Local keyboard monitor for Quick Popup Esc and expanded Notch Shelf navigation / shortcuts
+        localKeyMonitor = EventMonitorHelper.addLocalKeyDownMonitor { [weak self] keyCode, flags in
             guard let self else { return false }
-            if keyCode == 53, let popup = self.quickPopupPanel, popup.isVisible {
-                popup.orderOut(nil)
-                return true
+            let cleanFlags = flags.intersection([.command, .option, .control, .shift])
+
+            if keyCode == 53 {
+                if let popup = self.quickPopupPanel, popup.isVisible {
+                    popup.orderOut(nil)
+                    return true
+                }
+                if self.store.isPreviewingNotchSize, self.workspaceWindow?.attachedSheet == nil {
+                    self.store.endNotchSizePreview()
+                    return true
+                }
+                if self.store.isNotchExpanded, self.workspaceWindow?.isKeyWindow != true {
+                    if self.notchInteraction.onEscape?() == true {
+                        return true
+                    }
+                    let isInstant = self.store.settings.reduceMotionOverride || self.store.settings.notchOpenAnimationStyle == .none
+                    if isInstant {
+                        self.store.isNotchExpanded = false
+                    } else {
+                        withAnimation(NotchVaultMotion.notchMorph) {
+                            self.store.isNotchExpanded = false
+                        }
+                    }
+                    return true
+                }
+                return false
             }
+
+            guard self.store.isNotchExpanded,
+                  self.workspaceWindow?.isKeyWindow != true,
+                  self.quickPopupPanel?.isVisible != true else {
+                return false
+            }
+
+            if cleanFlags == .command, let rowIndex = Self.commandDigitRowMap[keyCode] {
+                return self.notchInteraction.onCopyRowAtIndex?(rowIndex) ?? false
+            }
+
+            if cleanFlags.intersection([.command, .option, .control]).isEmpty,
+               self.notchInteraction.shouldInterceptListNavigation?() == true {
+                switch keyCode {
+                case 126: // Up arrow
+                    return self.notchInteraction.onNavigateList?(-1) ?? false
+                case 125: // Down arrow
+                    return self.notchInteraction.onNavigateList?(1) ?? false
+                case 36: // Return
+                    return self.notchInteraction.onConfirmSelection?() ?? false
+                default:
+                    break
+                }
+            }
+
             return false
         }
     }
@@ -856,13 +1033,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         workspace: ShortcutBinding,
         polishText: ShortcutBinding
     ) {
+        let pasteQueueShortcut = GlobalShortcutManager.defaultPasteQueueShortcut
         let result = shortcuts.registerShortcuts(
             quickPopup: quickPopup,
             workspace: workspace,
             polishText: polishText,
+            pasteQueue: pasteQueueShortcut,
             onQuickPopup: { [weak self] in self?.toggleQuickPopup() },
             onWorkspace: { [weak self] in self?.openWorkspace() },
-            onPolishText: { [weak self] in self?.polishClipboardFromHotkey() }
+            onPolishText: { [weak self] in self?.polishClipboardFromHotkey() },
+            onPasteQueue: { [weak self] in self?.store.copyNextFromPasteQueue() }
         )
 
         var failures: [String] = []
@@ -881,6 +1061,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 failures.append("Polish Clipboard (\(polishText.displayString) duplicates another shortcut)")
             } else {
                 failures.append("Polish Clipboard (\(polishText.displayString))")
+            }
+        }
+        if !shortcuts.lastPasteQueueRegistrationOK {
+            if pasteQueueShortcut.conflicts(with: quickPopup)
+                || pasteQueueShortcut.conflicts(with: workspace)
+                || pasteQueueShortcut.conflicts(with: polishText) {
+                failures.append("Paste Queue (\(pasteQueueShortcut.displayString) duplicates another shortcut)")
+            } else {
+                failures.append("Paste Queue (\(pasteQueueShortcut.displayString))")
             }
         }
         if !failures.isEmpty {
@@ -913,7 +1102,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             .receive(on: RunLoop.main)
             .sink { [weak self] expanded in
                 guard let self else { return }
+                self.notchPanel?.allowsKeyStatus = expanded
                 if expanded {
+                    self.notchPanelShrinkTask?.cancel()
+                    self.notchPanelShrinkTask = nil
+                    self.setNotchPanelCanvasMode(full: true)
+                } else {
+                    if self.store.isPreviewingNotchSize {
+                        self.store.isPreviewingNotchSize = false
+                    }
+                    self.notchInteraction.isInteractionLocked = false
+                    self.notchInteraction.isNotchEditingText = false
+                    if let panel = self.notchPanel {
+                        panel.makeFirstResponder(nil)
+                        if panel.isKeyWindow {
+                            panel.resignKey()
+                        }
+                    }
+                    self.scheduleNotchPanelShrinkIfIdle()
+                }
+            }
+            .store(in: &cancellables)
+
+        notchInteraction.$isDropTargeted
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] targeted in
+                guard let self else { return }
+                if targeted {
+                    self.notchPanelShrinkTask?.cancel()
+                    self.notchPanelShrinkTask = nil
+                    self.setNotchPanelCanvasMode(full: true)
+                } else {
+                    self.scheduleNotchPanelShrinkIfIdle()
+                }
+            }
+            .store(in: &cancellables)
+
+        notchInteraction.$isInteractionLocked
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] locked in
+                guard let self else { return }
+                if locked {
                     self.notchPanelShrinkTask?.cancel()
                     self.notchPanelShrinkTask = nil
                     self.setNotchPanelCanvasMode(full: true)
@@ -1024,6 +1255,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
         }
         defaultNotificationObservers.append(screenToken)
+
+        let resignActiveToken = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.store.endNotchSizePreview()
+            }
+        }
+        defaultNotificationObservers.append(resignActiveToken)
 
         let workspaceCenter = NSWorkspace.shared.notificationCenter
 

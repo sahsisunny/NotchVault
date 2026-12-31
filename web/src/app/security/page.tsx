@@ -95,7 +95,7 @@ export default function SecurityPage() {
           </p>
 
           <h2 className="mt-6 text-base font-bold text-slate-900">Supported Versions</h2>
-          <p className="mt-1 font-mono text-sm text-slate-700">1.0.x — Actively Supported</p>
+          <p className="mt-1 font-mono text-sm text-slate-700">1.2.x — Actively Supported</p>
 
           <h2 className="mt-6 text-base font-bold text-slate-900">Reporting a Vulnerability</h2>
           <p className="mt-2 text-sm leading-relaxed text-slate-600">

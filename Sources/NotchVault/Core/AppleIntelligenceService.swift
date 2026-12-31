@@ -102,6 +102,39 @@ public enum AppleIntelligenceAction: String, CaseIterable, Identifiable, Sendabl
     }
 }
 
+public enum TextRephraseStyle: String, CaseIterable, Identifiable, Sendable {
+    case clear = "Clear"
+    case formal = "Formal"
+    case concise = "Concise"
+    case casual = "Casual"
+
+    public var id: String { rawValue }
+
+    public var shortLabel: String { rawValue }
+
+    public var systemImage: String {
+        switch self {
+        case .clear: return "text.badge.checkmark"
+        case .formal: return "briefcase"
+        case .concise: return "scissors"
+        case .casual: return "face.smiling"
+        }
+    }
+
+    public var instructionHint: String {
+        switch self {
+        case .clear:
+            return "Rephrase the text so it reads clearly, naturally, and smoothly while keeping the exact same meaning."
+        case .formal:
+            return "Rephrase the text into polite, respectful, formal workplace prose suitable for emails or leadership updates."
+        case .concise:
+            return "Rephrase the text to be noticeably shorter, tighter, and more direct without dropping any key fact or action."
+        case .casual:
+            return "Rephrase the text into warm, friendly, conversational prose while staying respectful and clear."
+        }
+    }
+}
+
 public struct TextPolishResult: Equatable, Sendable {
     public let originalText: String
     public let polishedText: String
@@ -485,6 +518,115 @@ public final class AppleIntelligenceService {
             Return ONLY the final polished text with no quotes, headings, labels, markdown fences, or explanations.
             """
             let prompt = "Rewrite this into polished, polite, formal, human-sounding \(effectiveLanguage.rawValue) with correct capitalisation and punctuation (no dashes, no added emojis):\n\n\(snippet)"
+            do {
+                let session = LanguageModelSession(instructions: instructions)
+                let response = try await session.respond(to: prompt)
+                let cleaned = TextPolishPolicy.sanitizeModelOutput(response.content, original: snippet)
+                guard TextPolishPolicy.isPlausibleRewrite(original: snippet, polished: cleaned) else {
+                    return TextPolishResult(
+                        originalText: text,
+                        polishedText: text,
+                        usedOnDeviceModel: true,
+                        didChange: false
+                    )
+                }
+                let changed = TextPolishPolicy.isMeaningfulChange(original: snippet, polished: cleaned)
+                return TextPolishResult(
+                    originalText: text,
+                    polishedText: changed ? cleaned : text,
+                    usedOnDeviceModel: true,
+                    didChange: changed
+                )
+            } catch {
+                return TextPolishResult(
+                    originalText: text,
+                    polishedText: text,
+                    usedOnDeviceModel: false,
+                    didChange: false,
+                    unavailableReason: "On-device model is busy, please try again"
+                )
+            }
+        }
+        #endif
+
+        let reason: String
+        switch status {
+        case .available:
+            reason = "Apple Intelligence unavailable"
+        case .unavailable(let detail):
+            reason = detail
+        }
+        return TextPolishResult(
+            originalText: text,
+            polishedText: text,
+            usedOnDeviceModel: false,
+            didChange: false,
+            unavailableReason: reason
+        )
+    }
+
+    public func rephraseText(
+        _ text: String,
+        style: TextRephraseStyle,
+        language: TextPolishLanguage = .system,
+        enabled: Bool
+    ) async -> TextPolishResult {
+        let effectiveLanguage = language.resolved()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return TextPolishResult(
+                originalText: text,
+                polishedText: text,
+                usedOnDeviceModel: false,
+                didChange: false
+            )
+        }
+
+        if PrivacyManager.inspect(text).isSensitive {
+            return TextPolishResult(
+                originalText: text,
+                polishedText: text,
+                usedOnDeviceModel: false,
+                didChange: false,
+                unavailableReason: TextPolishSkipReason.sensitive.rawValue
+            )
+        }
+
+        guard enabled else {
+            return TextPolishResult(
+                originalText: text,
+                polishedText: text,
+                usedOnDeviceModel: false,
+                didChange: false,
+                unavailableReason: "Enable Apple Intelligence in Settings → Behavior"
+            )
+        }
+
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *), case .available = SystemLanguageModel.default.availability {
+            let targetLocale = Locale(identifier: effectiveLanguage.localeIdentifier)
+            guard effectiveLanguage.isBestEffort || SystemLanguageModel.default.supportsLocale(targetLocale) else {
+                return TextPolishResult(
+                    originalText: text,
+                    polishedText: text,
+                    usedOnDeviceModel: false,
+                    didChange: false,
+                    unavailableReason: "\(effectiveLanguage.rawValue) is not supported by Apple Intelligence on this Mac"
+                )
+            }
+            let snippet = String(trimmed.prefix(TextPolishPolicy.maximumCharacterCount))
+            let instructions = """
+            You are a human editor rephrasing text inside NotchVault.
+            Language: \(effectiveLanguage.rawValue).
+            Goal: \(style.instructionHint)
+            Rules:
+            - Keep it natural and genuinely human-written, never robotic.
+            - Do NOT add emojis unless already present in the original text.
+            - Do NOT use em-dashes (—), en-dashes (–), or double hyphens (--). Use commas or full stops.
+            - Preserve exact facts, names, dates, numbers, line breaks, @mentions, #channels, URLs, and inline `code`.
+            Return ONLY the final rephrased text with no quotes, headings, labels, markdown fences, or explanations.
+            """
+            let prompt = "Rephrase this text (\(style.rawValue) style) in \(effectiveLanguage.rawValue):\n\n\(snippet)"
             do {
                 let session = LanguageModelSession(instructions: instructions)
                 let response = try await session.respond(to: prompt)

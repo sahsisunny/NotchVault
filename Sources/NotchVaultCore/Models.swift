@@ -134,6 +134,7 @@ public struct ClipboardItem: Identifiable, Codable, Hashable, Sendable {
     public var maskedPreview: String?
     public var originalContent: String?
     public var polishedContent: String?
+    public var expiresAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -158,7 +159,8 @@ public struct ClipboardItem: Identifiable, Codable, Hashable, Sendable {
         isEncrypted: Bool? = nil,
         maskedPreview: String? = nil,
         originalContent: String? = nil,
-        polishedContent: String? = nil
+        polishedContent: String? = nil,
+        expiresAt: Date? = nil
     ) {
         self.id = id
         self.content = content
@@ -184,10 +186,30 @@ public struct ClipboardItem: Identifiable, Codable, Hashable, Sendable {
         self.maskedPreview = maskedPreview
         self.originalContent = originalContent
         self.polishedContent = polishedContent
+        self.expiresAt = expiresAt
     }
 
     public var isVaultSecret: Bool {
         isEncrypted == true
+    }
+
+    public var isBurnClip: Bool {
+        expiresAt != nil
+    }
+
+    public func isExpired(relativeTo now: Date = Date()) -> Bool {
+        guard let expiresAt else { return false }
+        return expiresAt <= now
+    }
+
+    public func remainingBurnSeconds(relativeTo now: Date = Date()) -> Int? {
+        guard let expiresAt else { return nil }
+        return max(0, Int(ceil(expiresAt.timeIntervalSince(now))))
+    }
+
+    public func burnCountdownLabel(relativeTo now: Date = Date()) -> String? {
+        guard let remaining = remainingBurnSeconds(relativeTo: now) else { return nil }
+        return NotchQuickTransforms.formatCountdown(seconds: remaining)
     }
 
     public var hasPolishSuggestion: Bool {

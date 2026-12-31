@@ -3,6 +3,26 @@
 All notable changes to **NotchVault** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-31
+
+### Added
+- **Multiple Notes with Lists & Inline Rephrase** in the Notch **Notes** tab: create up to 30 note tabs (auto-titled from each note's first non-empty line, persisted in `notes.json` with automatic migration from legacy `scratchpad.txt`), toggle bullet and numbered lists with smart Enter continuation and auto-renumbering via a selection-aware AppKit `NSTextView`, and run inline on-device **Rephrase** (**Clear**, **Formal**, **Concise**, **Casual**) with one-click **Undo**.
+- **Drag-and-Drop File Tray** in the Notch **Tray** tab: park dropped files, images, links, or text temporarily, preview with Quick Look, drag back out into any app, and persist across restarts in `tray.json` with corrupt-file backup recovery.
+- **Sequential Paste Queue (`⌥⌘V`)**: queue up to 20 clips with a live Notch queue bar, step through them in order using the global `⌥⌘V` hotkey (with 4-way conflict detection), and restart or clear anytime.
+- **Quick Transforms & Rephrase Popover**: one-click plain-text cleanup, JSON format/minify, SQL format, Base64/JWT decode, URL tracking removal, timestamp conversion, color conversions (RGB, SwiftUI, Hex, HSL), text-case transforms, and on-device **Rephrase & Auto-Queue** (saves a new clip and adds it straight to the Paste Queue).
+- **Burn Clips (Self-Destructing Clips)**: assign `30s`, `1m`, `5m`, or `15m` expiry timers with live countdown badges and automatic cleanup.
+- **Contextual Action Chips** on the Notch copy banner for instant actions on newly copied colors, URLs, tracking-stripped links, timestamps, image OCR, and JSON.
+- **Notch Keyboard Navigation & Inline Search**: `⌘1–⌘9` quick copy, arrow-key navigation with Return to copy, inline search, and layered Escape dismissal.
+
+### Improved
+- Dimension changes in **Settings → Notch** save automatically and flush pending writes on quit (`ClipboardStorage.flush()`).
+- Removed hardcoded demo seed items so empty clipboard histories start clean.
+
+### Fixed
+- Fixed the copy-item capture animation jumping left and sliding back to center by keeping the notch panel width and x-origin constant inside a clipped `NotchCanvasContainerView` with a fixed-frame `PassThroughNotchHostingView`.
+- Decoupled copy-item capture animations from the notch opening spring, removed bounce and off-notch particle/stream bleed, and kept all capture effects clipped inside the notch silhouette.
+- Fixed the Notch Dimensions preview outline getting stuck open: it now dismisses on clicking outside the Notch Dimensions card, pressing Escape, closing or minimizing the window, switching tabs, or switching apps.
+
 ## [1.1.1] - 2026-12-31
 
 ### Fixed

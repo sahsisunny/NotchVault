@@ -1060,4 +1060,21 @@ final class NotchVaultCoreTests: XCTestCase {
         XCTAssertFalse(item.hasPolishSuggestion)
         XCTAssertTrue(item.canRevertPolish)
     }
+
+    func testNotchDimensionsPersistenceAndFlush() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("notchvault-dimensions-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storage = ClipboardStorage(directory: tempDir)
+        var settings = AppSettings()
+        settings.notchExpandedWidth = 620
+        settings.notchExpandedHeight = 440
+        storage.saveSettings(settings)
+        storage.flush()
+
+        let reloaded = storage.loadSettings()
+        XCTAssertEqual(reloaded.notchExpandedWidth, 620)
+        XCTAssertEqual(reloaded.notchExpandedHeight, 440)
+    }
 }
