@@ -14,6 +14,15 @@ final class NotchVaultCoreTests: XCTestCase {
         XCTAssertNotNil(ClipboardIntelligence.jsonValidationError(#"{"broken":}"#))
     }
 
+    func testJSONSyntaxHighlighterHandlesStandaloneHyphens() {
+        let samples = ["-", "--", "a - b", "-foo", #"{"key": -}"#, #"{"a": -1, "b": "x-y"}"#]
+        for sample in samples {
+            let tokens = SyntaxHighlighter.tokenize(sample, kind: .json)
+            XCTAssertEqual(tokens.map(\.text).joined(), sample)
+            XCTAssertFalse(tokens.contains(where: { $0.text.isEmpty }))
+        }
+    }
+
     func testURLDetectionAndQueryParsing() {
         let url = "https://notchvault.app/docs?ref=cli&tab=1#top"
         XCTAssertEqual(ClipboardIntelligence.detect(url).kind, .url)

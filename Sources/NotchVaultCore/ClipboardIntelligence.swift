@@ -225,6 +225,7 @@ public enum SyntaxHighlighter {
                 i += 1
             } else {
                 let start = i
+                i += 1
                 while i < chars.count && !chars[i].isLetter && !chars[i].isNumber && !"\"{}[]:,-".contains(chars[i]) {
                     i += 1
                 }

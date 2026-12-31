@@ -3,6 +3,11 @@
 All notable changes to **NotchVault** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-31
+
+### Fixed
+- Fixed an infinite loop and unbounded memory spike (96%–99% CPU, multi-GB RAM growth) in `SyntaxHighlighter.tokenizeJSON(_:)` when tokenizing content containing a standalone hyphen (`-`) not followed by a digit.
+
 ## [1.1.0] - 2026-12-26
 
 ### Added
